@@ -118,6 +118,7 @@ const Store = {
     if (Object.keys(me.progress || {}).length >= 2) give("lang_2");
     Object.values(me.progress || {}).forEach(lv => { if (lv === "B1" || LEVELS.findIndex(l => l.id === lv) >= 2) give("b1_unlock"); });
     if (s.posts.length >= 1) give("post_first");
+    if ((s.likesReceived || 0) >= 50) give("post_like_50");
 
     this.save();
     return unlock;
@@ -815,14 +816,15 @@ function renderProgress() {
   const s = me.stats;
   const acc = s.quizAnswered ? Math.round(s.quizCorrect / s.quizAnswered * 100) : 0;
 
-  /* 生成 24 天热力图（演示） */
+  /* 生成 24 天热力图：基于真实登录记录，无随机假数据 */
   const today = new Date();
   const heat = [];
   for (let i = 23; i >= 0; i--) {
     const d = new Date(today - i * 864e5);
     const key = d.toISOString().slice(0, 10);
     const active = s.loginDays.includes(key);
-    const level = active ? (1 + Math.floor(Math.random() * 4)) : 0;
+    /* 有登录记录的天显示 l2 中度活跃（确定性，不依赖随机数） */
+    const level = active ? 2 : 0;
     heat.push(`<div class="heat-cell ${level ? "l" + level : ""}" title="${key}"></div>`);
   }
 
@@ -1189,7 +1191,20 @@ function renderCommunity() {
     b.onclick = () => {
       const i = +b.dataset.i;
       const p = communityPosts[i];
-      if (!p._liked) { p.likes++; p._liked = true; } else { p.likes--; p._liked = false; }
+      const cur = Store.current();
+      if (!p._liked) {
+        p.likes++; p._liked = true;
+        /* 若点赞的是「我自己发的帖子」，计入被点赞数，触发 post_like_50 成就 */
+        if (p.mine && cur) {
+          cur.stats.likesReceived = (cur.stats.likesReceived || 0) + 1;
+          const unlocked = Store.checkAchievements(cur);
+          showAchievement(unlocked);
+        }
+      } else {
+        p.likes--; p._liked = false;
+        if (p.mine && cur && cur.stats.likesReceived > 0) cur.stats.likesReceived--;
+      }
+      Store.save();
       renderCommunity();
     };
   });
