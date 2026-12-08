@@ -1,0 +1,1023 @@
+/* ============================================================
+   LinguaSphere 应用主逻辑
+   状态管理 / 路由 / 各视图 / 学习引擎 / 成就激励
+   ============================================================ */
+
+/* ---------- 全局状态 ---------- */
+const Store = {
+  KEY: "linguasphere_users",
+  SESSION: "linguasphere_session",
+
+  users: JSON.parse(localStorage.getItem(this.KEY) || "{}"),
+  session: JSON.parse(localStorage.getItem(this.SESSION) || "null"),
+
+  save() { localStorage.setItem(this.KEY, JSON.stringify(this.users)); },
+  saveSession() { localStorage.setItem(this.SESSION, JSON.stringify(this.session)); },
+
+  current() { return this.session ? this.users[this.session.username] : null; },
+
+  /* 初始化用户档案 */
+  initProfile(u) {
+    this.users[u.username] = {
+      ...u,
+      createdAt: Date.now(),
+      stats: {
+        wordsLearned: [],            // 已学单词 key
+        quizAnswered: 0,
+        quizCorrect: 0,
+        speakDone: 0,
+        listenDone: 0,
+        loginDays: [],               // ["2026-12-08", ...]
+        lastVisit: null,
+        dayQuizCorrectStreak: 0,
+        posts: [],
+        likesReceived: 0,
+      },
+      progress: {},                 // { en: A1, ja: A2 ... } 已解锁最高等级
+      completedLessons: [],          // 完成的课程序列 id
+      achievements: [],             // 已解锁成就 id
+      /* 背诵打卡：学生名单 + 每个学生背完的文章记录
+         students: ["张三","李四"]
+         reciteLog: { "张三": { "en_a1": "2026-12-08", ... } }
+      */
+      students: [],
+      reciteLog: {},
+    };
+    this.save();
+  },
+
+  /* 记录一次行为，返回新解锁成就 */
+  track(action, payload = {}) {
+    const me = this.current();
+    if (!me) return [];
+    const s = me.stats;
+    const today = new Date().toISOString().slice(0, 10);
+
+    switch (action) {
+      case "login": {
+        if (!s.loginDays.includes(today)) {
+          s.loginDays.push(today);
+          // 连击天数：若昨天有记录则延续，否则重新计为 1
+          const y = new Date(Date.now() - 864e5).toISOString().slice(0, 10);
+          s.streak = s.loginDays.includes(y) ? (s.streak || 1) + 1 : 1;
+        }
+        break;
+      }
+      case "word": s.wordsLearned.push(payload.key); break;
+      case "quiz":
+        s.quizAnswered++;
+        if (payload.correct) {
+          s.quizCorrect++;
+          // 当日连击
+          if (s._today !== today) { s._today = today; s.dayStreak = 0; }
+          s.dayStreak = (s.dayStreak || 0) + 1;
+        } else {
+          s.dayStreak = 0;
+        }
+        break;
+      case "speak": s.speakDone++; break;
+      case "listen": s.listenDone++; break;
+      case "unlock_level":
+        me.progress[payload.lang] = payload.level;
+        break;
+      case "post":
+        me.stats.posts.push({ content: payload.content, lang: payload.lang, likes: 0, date: today, likedBy: [] });
+        break;
+      case "post_like":
+        // payload: {owner, idx}
+        break;
+    }
+
+    this.save();
+    return this.checkAchievements(me);
+  },
+
+  /* 成就检测 */
+  checkAchievements(me) {
+    const s = me.stats;
+    const today = new Date().toISOString().slice(0, 10);
+    const unlock = [];
+    const has = (id) => me.achievements.includes(id);
+    const give = (id) => { if (!has(id)) { me.achievements.push(id); unlock.push(id); } };
+
+    if (me.createdAt) give("first_login");
+    if (s.wordsLearned.length >= 10) give("word_10");
+    if (s.wordsLearned.length >= 50) give("word_50");
+    if ((s.dayStreak || 0) >= 5) give("quiz_streak");
+    if (s.speakDone >= 5) give("speak_5");
+    if (s.listenDone >= 5) give("listen_5");
+    if (s.loginDays.length >= 3) give("day_3");
+    if (Object.keys(me.progress || {}).length >= 2) give("lang_2");
+    Object.values(me.progress || {}).forEach(lv => { if (lv === "B1" || LEVELS.findIndex(l => l.id === lv) >= 2) give("b1_unlock"); });
+    if (s.posts.length >= 1) give("post_first");
+
+    this.save();
+    return unlock;
+  },
+};
+
+/* ---------- 工具 ---------- */
+const $ = (sel) => document.querySelector(sel);
+const mainView = $("#mainView");
+
+function toast(msg) {
+  const t = document.createElement("div");
+  t.className = "toast";
+  t.textContent = msg;
+  $("#toast").appendChild(t);
+  setTimeout(() => t.remove(), 2600);
+}
+
+function showAchievement(unlockIds) {
+  unlockIds.forEach((id, i) => {
+    const ach = ACHIEVEMENTS.find(a => a.id === id);
+    if (!ach) return;
+    setTimeout(() => {
+      $("#achPopIcon").textContent = ach.icon;
+      $("#achPopName").textContent = ach.name;
+      $("#achPopDesc").textContent = ach.desc;
+      $("#achievementModal").classList.remove("hidden");
+    }, 400 * i);
+  });
+}
+$("#achPopClose")?.addEventListener("click", () => $("#achievementModal").classList.add("hidden"));
+
+/* 语音合成（口语跟读） */
+function speak(text, langCode) {
+  if (!("speechSynthesis" in window)) { toast("当前浏览器不支持语音合成"); return; }
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = langCode;
+  u.rate = 0.9;
+  speechSynthesis.speak(u);
+}
+
+/* 学习路径：根据已掌握等级，推荐下一步 */
+function recommendLevel(currentLevelIdx) {
+  // 当前已解锁最高索引 -> 下一个等级
+  const next = currentLevelIdx + 1;
+  return next < LEVELS.length ? LEVELS[next] : LEVELS[LEVELS.length - 1];
+}
+function currentLevelIdx(lang) {
+  const me = Store.current();
+  const lv = me?.progress?.[lang] || "A1";
+  return Math.max(0, LEVELS.findIndex(l => l.id === lv));
+}
+
+/* ---------- 路由 ---------- */
+const Router = {
+  route: "home",
+  go(route) {
+    this.route = route;
+    document.querySelectorAll(".nav-link").forEach(a =>
+      a.classList.toggle("active", a.dataset.nav === route)
+    );
+    render();
+    window.scrollTo({ top: 0 });
+  },
+};
+
+/* ============================================================
+   视图渲染
+   ============================================================ */
+
+function render() {
+  renderNavUser();
+  const me = Store.current();
+  if (!me) { renderAuth(); return; }
+  // 已登录
+  switch (Router.route) {
+    case "home":         renderHome(); break;
+    case "courses":      renderCourses(); break;
+    case "learn":        renderLearnHub(); break;
+    case "progress":     renderProgress(); break;
+    case "recite":       renderRecite(); break;
+    case "community":   renderCommunity(); break;
+    case "achievements": renderAchievements(); break;
+    default:             renderHome();
+  }
+}
+
+/* ---------- 导航右侧 ---------- */
+function renderNavUser() {
+  const me = Store.current();
+  const box = $("#navUser");
+  if (!me) {
+    box.innerHTML = `<button class="btn" id="navToLogin">登录 / 注册</button>`;
+    $("#navToLogin").onclick = () => Router.go("home");
+    return;
+  }
+  box.innerHTML = `
+    <div style="display:flex;align-items:center;gap:10px">
+      <div class="avatar" title="${me.username}">${me.username[0].toUpperCase()}</div>
+      <span style="font-size:14px">${me.username}</span>
+      <button class="btn-ghost btn" id="logoutBtn">退出</button>
+    </div>`;
+  $("#logoutBtn").onclick = () => {
+    Store.session = null;
+    Store.saveSession();
+    toast("已退出登录");
+    Router.go("home");
+  };
+}
+
+/* ---------- 登录 / 注册 ---------- */
+let authMode = "login";
+function renderAuth() {
+  mainView.innerHTML = `
+  <div class="auth-wrap">
+    <div class="auth-card">
+      <h2>${authMode === "login" ? "欢迎回来 👋" : "创建账号 ✨"}</h2>
+      <p class="sub">${authMode === "login" ? "登录继续你的语言学习之旅" : "加入 LinguaSphere，开启多语种沉浸学习"}</p>
+      <div class="field">
+        <label>用户名</label>
+        <input id="auUser" placeholder="给自己起个名字" maxlength="20">
+      </div>
+      <div class="field">
+        <label>密码</label>
+        <input id="auPass" type="password" placeholder="至少 4 位">
+      </div>
+      ${authMode === "register" ? `
+      <div class="field">
+        <label>首选语言</label>
+        <select id="auLang">
+          ${LANGS.map(l => `<option value="${l.code}">${l.flag} ${l.name}</option>`).join("")}
+        </select>
+      </div>` : ""}
+      <button class="btn btn-primary btn-lg" style="width:100%" id="auSubmit">
+        ${authMode === "login" ? "登 录" : "注册并开始学习"}
+      </button>
+      <p class="auth-switch">
+        ${authMode === "login" ? "还没有账号？" : "已有账号？"}
+        <a id="auSwitch">${authMode === "login" ? "立即注册" : "去登录"}</a>
+      </p>
+    </div>
+  </div>`;
+
+  $("#auSwitch").onclick = () => { authMode = authMode === "login" ? "register" : "login"; render(); };
+  $("#auSubmit").onclick = submitAuth;
+  $("#auPass").addEventListener("keydown", e => { if (e.key === "Enter") submitAuth(); });
+}
+
+function submitAuth() {
+  const u = $("#auUser").value.trim();
+  const p = $("#auPass").value.trim();
+  if (!u || !p) return toast("请填写用户名和密码");
+  if (authMode === "register") {
+    if (Store.users[u]) return toast("该用户名已被占用");
+    if (p.length < 4) return toast("密码至少 4 位");
+    const lang = $("#auLang").value;
+    Store.initProfile({ username: u, password: p, preferLang: lang });
+    Store.session = { username: u };
+    Store.saveSession();
+    Store.track("login");
+    toast(`欢迎，${u}！已为你规划 ${LANGS.find(l => l.code === lang).name} 学习路径`);
+  } else {
+    const rec = Store.users[u];
+    if (!rec || rec.password !== p) return toast("用户名或密码错误");
+    Store.session = { username: u };
+    Store.saveSession();
+    const unlocked = Store.track("login");
+    toast(`欢迎回来，${u}！`);
+    showAchievement(unlocked);
+  }
+  Router.go("home");
+}
+
+/* ---------- 首页 ---------- */
+function renderHome() {
+  const me = Store.current();
+  const s = me.stats;
+  const prefer = LANGS.find(l => l.code === me.preferLang);
+
+  mainView.innerHTML = `
+    <section class="hero">
+      <h1>你好，${me.username}！今天也要精进你的语言 🚀</h1>
+      <p>沉浸式多语种学习平台：分级课程 + 四大互动模块 + 进度追踪 + 个性化推荐。建议从 ${prefer.flag} ${prefer.name} 开始。</p>
+      <div class="hero-actions">
+        <button class="btn btn-lg" id="heroStart">开始今日学习</button>
+        <button class="btn btn-lg btn-ghost" id="heroPath">查看个性化路径</button>
+      </div>
+    </section>
+
+    <div class="quick-grid">
+      <div class="quick-card" data-g="learn">
+        <div class="q-icon">🎴</div><h3>单词记忆</h3>
+        <p>翻转卡片，间隔重复巩固词汇</p>
+      </div>
+      <div class="quick-card" data-g="learn">
+        <div class="q-icon">🧩</div><h3>语法练习</h3>
+        <p>选择+解析，攻克语法难点</p>
+      </div>
+      <div class="quick-card" data-g="learn">
+        <div class="q-icon">🎤</div><h3>口语跟读</h3>
+        <p>语音合成示范，开口模仿</p>
+      </div>
+      <div class="quick-card" data-g="learn">
+        <div class="q-icon">🎧</div><h3>听力训练</h3>
+        <p>听句选义，磨出耳朵</p>
+      </div>
+    </div>
+
+    <section class="section">
+      <div class="section-head"><h2>你的概览</h2><small>实时数据</small></div>
+      <div class="stat-grid">
+        <div class="stat-card"><div class="num">${s.wordsLearned.length}</div><div class="lbl">已学单词</div></div>
+        <div class="stat-card"><div class="num">${s.quizAnswered}</div><div class="lbl">语法题数</div></div>
+        <div class="stat-card"><div class="num">${s.speakDone}</div><div class="lbl">跟读次数</div></div>
+        <div class="stat-card"><div class="num">${s.listenDone}</div><div class="lbl">听力次数</div></div>
+        <div class="stat-card"><div class="num">${s.loginDays.length}</div><div class="lbl">坚持天数</div></div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-head"><h2>推荐学习路径</h2><small>基于你的掌握情况</small></div>
+      ${renderPathBox(me)}
+    </section>
+  `;
+
+  $("#heroStart").onclick = () => Router.go("learn");
+  $("#heroPath").onclick = () => Router.go("courses");
+  document.querySelectorAll(".quick-card").forEach(c =>
+    c.onclick = () => Router.go(c.dataset.g)
+  );
+}
+
+/* 个性化推荐盒子 */
+function renderPathBox(me) {
+  const items = LANGS.map(l => {
+    const idx = currentLevelIdx(l.code);
+    const next = recommendLevel(idx);
+    const masteredPct = Math.round(((idx + 1) / LEVELS.length) * 100);
+    return `
+      <div class="bar-row">
+        <div class="bar-lbl">
+          <span>${l.flag} <b>${l.name}</b> · 当前 ${LEVELS[idx].id}（${LEVELS[idx].name}）</span>
+          <span>推荐下一阶段：${next.id} ${next.name}</span>
+        </div>
+        <div class="progress-bar"><div class="progress-fill" style="width:${masteredPct}%"></div></div>
+      </div>`;
+  }).join("");
+  return `<div class="panel">${items}
+    <p style="margin-top:12px;color:var(--ink-soft);font-size:13.5px">
+      💡 推荐逻辑：当你在某语种累计完成 ≥ 3 个语法练习并正确率 ≥ 60%，系统自动解锁下一级别课程。
+    </p></div>`;
+}
+
+/* ---------- 课程页 ---------- */
+let selectedLang = null;
+function renderCourses() {
+  const me = Store.current();
+  mainView.innerHTML = `
+    <section class="section">
+      <div class="section-head"><h2>选择语言</h2><small>3 门主流语言 × 6 个 CEFR 等级</small></div>
+      <div class="lang-grid">
+        ${LANGS.map(l => {
+          const idx = currentLevelIdx(l.code);
+          const mastered = Math.round(((idx + 1) / LEVELS.length) * 100);
+          return `
+          <div class="lang-card" data-lang="${l.code}">
+            <div class="lang-banner" style="background:${l.banner}">${l.flag}</div>
+            <div class="lang-body">
+              <h3>${l.name}</h3>
+              <p class="lang-meta">已解锁：${LEVELS[idx].id} ${LEVELS[idx].name}</p>
+              <div class="progress-bar"><div class="progress-fill" style="width:${mastered}%"></div></div>
+              <div class="lang-progress-row"><span>整体进度 ${mastered}%</span><span>共 ${LEVELS.length} 级</span></div>
+            </div>
+          </div>`;
+        }).join("")}
+      </div>
+    </section>
+
+    <section class="section" id="levelSection"></section>
+  `;
+  document.querySelectorAll(".lang-card").forEach(c =>
+    c.onclick = () => { selectedLang = c.dataset.lang; renderLevelSection(); }
+  );
+}
+
+function renderLevelSection() {
+  const l = LANGS.find(x => x.code === selectedLang);
+  const idx = currentLevelIdx(selectedLang);
+  $("#levelSection").innerHTML = `
+    <div class="section-head"><h2>${l.flag} ${l.name} · 分级课程</h2>
+      <button class="btn-ghost btn" id="closeLang">收起</button></div>
+    <div class="lang-grid">
+      ${LEVELS.map((lv, i) => {
+        const locked = i > idx;
+        return `
+        <div class="lang-card" style="${locked ? "filter:grayscale(1);opacity:.6" : ""}"
+             data-level="${lv.id}">
+          <div class="lang-banner" style="background:${locked ? "#9aa4bf" : l.banner};font-size:34px">
+            ${locked ? "🔒" : lv.id}
+          </div>
+          <div class="lang-body">
+            <h3>${lv.id} · ${lv.name}</h3>
+            <p class="lang-meta">${lv.desc}</p>
+            ${locked
+              ? `<button class="btn" disabled style="width:100%">请先通过上一级</button>`
+              : `<button class="btn btn-primary" style="width:100%">进入此级别</button>`}
+          </div>
+        </div>`;
+      }).join("")}
+    </div>
+  `;
+  $("#closeLang").onclick = () => { selectedLang = null; renderCourses(); };
+  document.querySelectorAll(".lang-card[data-level]").forEach(c => {
+    const btn = c.querySelector("button");
+    if (btn && !btn.disabled) btn.onclick = () => {
+      goLesson(selectedLang, c.dataset.level);
+    };
+  });
+}
+
+/* ---------- 学习模块中心 ---------- */
+let learnLang = "en";
+let learnModule = "word";
+function renderLearnHub() {
+  const me = Store.current();
+  mainView.innerHTML = `
+    <section class="section">
+      <div class="section-head"><h2>互动学习模块</h2>
+        <small>选择语言 → 选择模块 → 开始练习</small></div>
+
+      <div class="panel">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px">
+          ${LANGS.map(l => `
+            <button class="btn ${learnLang === l.code ? "btn-primary" : "btn-ghost"}" data-ll="${l.code}">
+              ${l.flag} ${l.name}
+            </button>`).join("")}
+        </div>
+
+        <div class="module-tabs">
+          ${[["word","🎴 单词记忆"],["quiz","🧩 语法练习"],["speak","🎤 口语跟读"],["listen","🎧 听力训练"]]
+            .map(([k, v]) => `<button class="module-tab ${learnModule === k ? "active" : ""}" data-mod="${k}">${v}</button>`)
+            .join("")}
+        </div>
+
+        <div id="moduleBody" style="min-height:300px"></div>
+      </div>
+    </section>
+  `;
+
+  document.querySelectorAll("[data-ll]").forEach(b => b.onclick = () => {
+    learnLang = b.dataset.ll; render();
+  });
+  document.querySelectorAll(".module-tab").forEach(t => t.onclick = () => {
+    learnModule = t.dataset.mod; render();
+  });
+
+  renderModuleBody();
+}
+
+/* 模块内渲染分发 */
+function renderModuleBody() {
+  const body = $("#moduleBody");
+  if (!body) return;
+  if (learnModule === "word") renderWordModule(body);
+  else if (learnModule === "quiz") renderQuizModule(body);
+  else if (learnModule === "speak") renderSpeakModule(body);
+  else if (learnModule === "listen") renderListenModule(body);
+}
+
+/* ---- 1. 单词记忆 ---- */
+function renderWordModule(body) {
+  const lv = LEVELS[currentLevelIdx(learnLang)];
+  const list = (VOCAB[learnLang]?.[lv.id]) || VOCAB[learnLang]?.A1 || [];
+  if (!list.length) { body.innerHTML = "<p>该等级暂未开放单词库，去课程页升级吧。</p>"; return; }
+  const me = Store.current();
+  const idx = me._wIdx?.[learnLang] ?? 0;
+  const item = list[idx % list.length];
+
+  body.innerHTML = `
+    <div class="quiz-meta">
+      <span class="pill">${LANGS.find(l => l.code === learnLang).flag} ${lv.id}</span>
+      <span class="pill">第 ${(idx % list.length) + 1} / ${list.length} 张</span>
+      <span class="pill">已累计 ${me.stats.wordsLearned.length} 词</span>
+    </div>
+    <div class="flashcard" id="flash">
+      <div class="flashcard-inner">
+        <div class="flash-face front">
+          <div class="flash-word">${item.w}</div>
+          <div class="flash-sub">/ ${item.p} · 点击翻面看释义</div>
+        </div>
+        <div class="flash-face back">
+          <div class="flash-word" style="font-size:26px">${item.m}</div>
+          <div class="flash-sub">${item.ex}</div>
+        </div>
+      </div>
+    </div>
+    <div style="display:flex;gap:10px;justify-content:center">
+      <button class="btn" id="wKnow">😎 记住了</button>
+      <button class="btn btn-primary" id="wNext">下一张 →</button>
+    </div>
+  `;
+
+  $("#flash").onclick = () => $("#flash").classList.toggle("flipped");
+
+  const next = () => {
+    const key = `${learnLang}:${lv.id}:${item.w}`;
+    const unlocked = Store.track("word", { key });
+    showAchievement(unlocked);
+    me._wIdx = me._wIdx || {};
+    me._wIdx[learnLang] = (idx + 1) % list.length;
+    localStorage.setItem(Store.KEY, JSON.stringify(Store.users));
+    render();
+  };
+  $("#wNext").onclick = next;
+  $("#wKnow").onclick = () => { toast("已加入你的“已掌握”列表"); next(); };
+}
+
+/* ---- 2. 语法练习 ---- */
+let quizState = {};
+function renderQuizModule(body) {
+  const lv = LEVELS[currentLevelIdx(learnLang)];
+  const list = GRAMMAR_QUIZ[learnLang]?.[lv.id] || GRAMMAR_QUIZ[learnLang]?.A1 || [];
+  if (!list.length) { body.innerHTML = "<p>该等级暂无语法题，先去低一级打基础吧。</p>"; return; }
+
+  const me = Store.current();
+  const qi = quizState[learnLang]?.idx ?? 0;
+  const item = list[qi % list.length];
+
+  body.innerHTML = `
+    <div class="quiz-meta">
+      <span class="pill">${LANGS.find(l => l.code === learnLang).flag} ${lv.id}</span>
+      <span class="pill">正确率 ${me.stats.quizAnswered ? Math.round(me.stats.quizCorrect / me.stats.quizAnswered * 100) : 0}%</span>
+      <span class="pill ${(me.stats.dayStreak || 0) >= 3 ? "hp" : ""}">🔥 连对 ${me.stats.dayStreak || 0}</span>
+    </div>
+    <h3 style="font-size:17px;margin-bottom:14px">${item.q}</h3>
+    <div id="opts">
+      ${item.opts.map((o, i) => `<button class="option-btn" data-i="${i}">${String.fromCharCode(65 + i)}. ${o}</button>`).join("")}
+    </div>
+    <div id="quizFeed" style="margin-top:14px;min-height:50px"></div>
+  `;
+
+  document.querySelectorAll("#opts .option-btn").forEach(b => {
+    b.onclick = () => {
+      const chosen = +b.dataset.i;
+      const correct = chosen === item.ans;
+      document.querySelectorAll("#opts .option-btn").forEach(x => {
+        x.disabled = true;
+        if (+x.dataset.i === item.ans) x.classList.add("correct");
+        else if (+x.dataset.i === chosen && !correct) x.classList.add("wrong");
+      });
+      $("#quizFeed").innerHTML = correct
+        ? `<div class="panel" style="padding:12px"><b style="color:var(--success)">✅ 回答正确！</b><p style="font-size:13.5px;color:var(--ink-soft);margin-top:4px">${item.note}</p></div>
+           <button class="btn btn-primary" style="margin-top:10px" id="qNext">下一题 →</button>`
+        : `<div class="panel" style="padding:12px"><b style="color:var(--danger)">❌ 再想想</b><p style="font-size:13.5px;color:var(--ink-soft);margin-top:4px">${item.note}</p></div>
+           <button class="btn btn-primary" style="margin-top:10px" id="qNext">下一题 →</button>`;
+
+      const unlocked = Store.track("quiz", { correct });
+      showAchievement(unlocked);
+
+      /* 升级判定：某语种累计正确完成 ≥ 3 题且本等级就是当前等级，尝试升级 */
+      maybePromoteLevel(learnLang);
+
+      $("#qNext").onclick = () => {
+        quizState[learnLang] = { idx: (qi + 1) % list.length };
+        render();
+      };
+    };
+  });
+}
+
+/* 升级规则（个性化路径推荐引擎） */
+function maybePromoteLevel(lang) {
+  const me = Store.current();
+  const idx = currentLevelIdx(lang);
+  if (idx >= LEVELS.length - 1) return;
+  // 简单启发：该用户在当前等级做过的题数 >= 3 且正确率 >= 60%
+  if (me.stats.quizAnswered >= 3 && me.stats.quizCorrect / me.stats.quizAnswered >= 0.6) {
+    const nextLv = LEVELS[idx + 1].id;
+    if (me.progress[lang] !== nextLv) {
+      me.progress[lang] = nextLv;
+      Store.save();
+      setTimeout(() => {
+        toast(`🎉 恭喜！已为你解锁 ${LANGS.find(l => l.code === lang).name} 的 ${nextLv} 等级`);
+        showAchievement(Store.checkAchievements(me));
+      }, 600);
+    }
+  }
+}
+
+/* ---- 3. 口语跟读 ---- */
+function renderSpeakModule(body) {
+  const lines = SPEAK_LINES[learnLang] || SPEAK_LINES.en;
+  const me = Store.current();
+  const si = me._sIdx?.[learnLang] ?? 0;
+  const item = lines[si % lines.length];
+  const lang = LANGS.find(l => l.code === learnLang).speechLang;
+
+  body.innerHTML = `
+    <div class="quiz-meta"><span class="pill">${LANGS.find(l => l.code === learnLang).flag} 跟读</span>
+      <span class="pill">已跟读 ${me.stats.speakDone} 句</span></div>
+    <div class="speak-box">
+      <div style="font-size:13px;color:var(--ink-soft)">{{ 原句 }} · 听示范 → 跟读 → 标记完成</div>
+      <div class="speak-sentence">${item.s}</div>
+      <div class="speak-trans">${item.t}</div>
+      <button class="round-btn" id="playTts" title="播放示范">🔊</button>
+      <button class="round-btn" id="markSpeakDone" title="我已跟读完" style="margin-left:14px;background:var(--success)">✅</button>
+    </div>
+    <div style="text-align:center;margin-top:8px">
+      <button class="btn" id="sNext">下一句 →</button>
+    </div>
+  `;
+
+  $("#playTts").onclick = () => speak(item.s, lang);
+  $("#markSpeakDone").onclick = () => {
+    const unlocked = Store.track("speak");
+    showAchievement(unlocked);
+    toast("已记录一次跟读 ✅");
+  };
+  $("#sNext").onclick = () => {
+    me._sIdx = me._sIdx || {};
+    me._sIdx[learnLang] = (si + 1) % lines.length;
+    Store.save();
+    render();
+  };
+}
+
+/* ---- 4. 听力训练 ---- */
+function renderListenModule(body) {
+  const lines = SPEAK_LINES[learnLang] || SPEAK_LINES.en;
+  const me = Store.current();
+  const li = me._lIdx?.[learnLang] ?? 0;
+  const item = lines[li % lines.length];
+  const lang = LANGS.find(l => l.code === learnLang).speechLang;
+
+  /* 生成 4 个选项（3 个干扰 + 1 正确） */
+  const pool = lines.map(x => x.t);
+  const correct = item.t;
+  const opts = [correct];
+  while (opts.length < 4) {
+    const r = pool[Math.floor(Math.random() * pool.length)];
+    if (!opts.includes(r)) opts.push(r);
+  }
+  opts.sort(() => Math.random() - 0.5);
+
+  body.innerHTML = `
+    <div class="quiz-meta"><span class="pill">${LANGS.find(l => l.code === learnLang).flag} 听力</span>
+      <span class="pill">已完成 ${me.stats.listenDone} 次</span></div>
+    <div class="audio-row">
+      <button class="btn btn-primary" id="lPlay">▶️ 播放句子</button>
+      <span style="font-size:13px;color:var(--ink-soft)">点击播放，然后选出你听到的中文意思</span>
+    </div>
+    <h3 style="font-size:16px;margin:14px 0 8px">你听到的句子是什么意思？</h3>
+    <div id="lOpts">
+      ${opts.map(o => `<button class="option-btn" data-t="${o}">${o}</button>`).join("")}
+    </div>
+    <div id="lFeed" style="margin-top:12px"></div>
+  `;
+
+  $("#lPlay").onclick = () => speak(item.s, lang);
+  document.querySelectorAll("#lOpts .option-btn").forEach(b => {
+    b.onclick = () => {
+      const ok = b.dataset.t === correct;
+      document.querySelectorAll("#lOpts .option-btn").forEach(x => {
+        x.disabled = true;
+        if (x.dataset.t === correct) x.classList.add("correct");
+        else if (x === b && !ok) x.classList.add("wrong");
+      });
+      const unlocked = Store.track("listen");
+      showAchievement(unlocked);
+      $("#lFeed").innerHTML = ok
+        ? `<b style="color:var(--success)">✅ 听力正确！</b>`
+        : `<b style="color:var(--danger)">❌ 正确意思已高亮</b>`;
+      setTimeout(() => {
+        me._lIdx = me._lIdx || {};
+        me._lIdx[learnLang] = (li + 1) % lines.length;
+        Store.save();
+        render();
+      }, 1600);
+    };
+  });
+}
+
+/* ---------- 进度追踪 ---------- */
+function renderProgress() {
+  const me = Store.current();
+  const s = me.stats;
+  const acc = s.quizAnswered ? Math.round(s.quizCorrect / s.quizAnswered * 100) : 0;
+
+  /* 生成 24 天热力图（演示） */
+  const today = new Date();
+  const heat = [];
+  for (let i = 23; i >= 0; i--) {
+    const d = new Date(today - i * 864e5);
+    const key = d.toISOString().slice(0, 10);
+    const active = s.loginDays.includes(key);
+    const level = active ? (1 + Math.floor(Math.random() * 4)) : 0;
+    heat.push(`<div class="heat-cell ${level ? "l" + level : ""}" title="${key}"></div>`);
+  }
+
+  mainView.innerHTML = `
+    <section class="section">
+      <div class="section-head"><h2>学习进度追踪</h2><small>数据会自动保存到本地</small></div>
+
+      <div class="stat-grid">
+        <div class="stat-card"><div class="num">${s.wordsLearned.length}</div><div class="lbl">已学单词</div></div>
+        <div class="stat-card"><div class="num">${acc}%</div><div class="lbl">语法正确率</div></div>
+        <div class="stat-card"><div class="num">${s.speakDone}</div><div class="lbl">跟读次数</div></div>
+        <div class="stat-card"><div class="num">${s.listenDone}</div><div class="lbl">听力次数</div></div>
+        <div class="stat-card"><div class="num">${s.loginDays.length}</div><div class="lbl">累计学习天数</div></div>
+      </div>
+
+      <div class="panel">
+        <h3>24 天活跃度</h3>
+        <div class="heatmap">${heat.join("")}</div>
+        <p style="font-size:12px;color:var(--ink-soft);margin-top:8px">颜色越深表示当天学习越活跃</p>
+      </div>
+
+      <div class="panel" style="margin-top:18px">
+        <h3>各语种掌握度</h3>
+        ${LANGS.map(l => {
+          const idx = currentLevelIdx(l.code);
+          const pct = Math.round(((idx + 1) / LEVELS.length) * 100);
+          return `
+          <div class="bar-row">
+            <div class="bar-lbl">
+              <span>${l.flag} ${l.name}</span>
+              <span>${LEVELS[idx].id} · ${pct}%</span>
+            </div>
+            <div class="progress-bar"><div class="progress-fill" style="width:${pct}%"></div></div>
+          </div>`;
+        }).join("")}
+      </div>
+    </section>
+  `;
+}
+
+/* ---------- 背诵打卡（老师视角的学生背书情况表） ---------- */
+let reciteLang = "en";
+function renderRecite() {
+  const me = Store.current();
+  /* 兼容老用户档案：确保背诵相关字段存在 */
+  if (!Array.isArray(me.students)) me.students = [];
+  if (!me.reciteLog) me.reciteLog = {};
+  const articles = RECITE_ARTICLES[reciteLang] || [];
+  const students = me.students;
+  const log = me.reciteLog;
+
+  mainView.innerHTML = `
+    <section class="section">
+      <div class="section-head">
+        <h2>📖 学生背书打卡表</h2>
+        <small>记录每位学生背完了哪篇文章</small>
+      </div>
+
+      <!-- 语言切换 -->
+      <div class="panel" style="margin-bottom:16px">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <span style="font-size:13.5px;color:var(--ink-soft)">选择语言：</span>
+          ${LANGS.map(l => `
+            <button class="btn ${reciteLang === l.code ? "btn-primary" : "btn-ghost"}" data-rl="${l.code}">
+              ${l.flag} ${l.name}
+            </button>`).join("")}
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:320px 1fr;gap:18px" class="recite-grid">
+        <!-- 左：学生名单管理 -->
+        <div class="panel">
+          <h3>👥 学生名单（${students.length} 人）</h3>
+          <div class="field">
+            <input id="newStudent" placeholder="输入学生姓名，回车添加">
+          </div>
+          <button class="btn btn-primary" id="addStudentBtn" style="width:100%">＋ 添加学生</button>
+          <div id="studentList" style="margin-top:14px;max-height:300px;overflow:auto">
+            ${students.length === 0
+              ? `<p style="color:var(--ink-soft);font-size:13.5px">还没有学生，先在上方添加吧。</p>`
+              : students.map((name, i) => `
+                <div class="student-row" data-i="${i}">
+                  <span>${name}</span>
+                  <button class="mini-del" data-del="${i}" title="删除该学生">✕</button>
+                </div>`).join("")}
+          </div>
+        </div>
+
+        <!-- 右：背诵情况矩阵 -->
+        <div class="panel">
+          <h3>📋 背诵情况矩阵</h3>
+          ${students.length === 0
+            ? `<p style="color:var(--ink-soft);font-size:13.5px">添加学生后，这里会出现「学生 × 文章」的打卡表。</p>`
+            : `
+            <div style="overflow-x:auto">
+            <table class="recite-table">
+              <thead>
+                <tr>
+                  <th>学生 ＼ 文章</th>
+                  ${articles.map(a => `<th title="${a.text.replace(/"/g,"&quot;")}">${a.title}<br><small>${a.level}</small></th>`).join("")}
+                  <th>完成数</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${students.map(name => {
+                  const rec = log[name] || {};
+                  const done = articles.filter(a => rec[a.id]).length;
+                  return `
+                  <tr>
+                    <td class="stu-name">${name}</td>
+                    ${articles.map(a => {
+                      const d = rec[a.id];
+                      return `<td>
+                        <button class="cell-btn ${d ? "done" : ""}"
+                                data-stu="${name}" data-art="${a.id}" title="${d ? "背于 " + d + "，点击撤销" : "点击标记为已背完"}">
+                          ${d ? "✅" : "⭕"}
+                        </button>
+                      </td>`;
+                    }).join("")}
+                    <td class="done-count">${done} / ${articles.length}</td>
+                  </tr>`;
+                }).join("")}
+              </tbody>
+            </table>
+            </div>
+            <p style="margin-top:10px;font-size:12.5px;color:var(--ink-soft)">
+              💡 点击 ⭕ 即标记为该生已背完此文章；点击 ✅ 可撤销。
+            </p>`}
+        </div>
+      </div>
+
+      <!-- 背诵文章详情 -->
+      <div class="panel" style="margin-top:18px">
+        <h3>📚 当前语言背诵文章列表</h3>
+        <div class="article-list">
+          ${articles.map(a => `
+            <div class="article-card">
+              <div class="article-head"><b>${a.title}</b><span class="level-chip">${a.level}</span></div>
+              <p class="article-text">${a.text}</p>
+              <button class="btn-ghost btn" data-listen="${a.id}">🔊 朗读示范</button>
+            </div>`).join("")}
+        </div>
+      </div>
+    </section>
+  `;
+
+  /* 语言切换 */
+  document.querySelectorAll("[data-rl]").forEach(b => b.onclick = () => {
+    reciteLang = b.dataset.rl; renderRecite();
+  });
+
+  /* 添加学生 */
+  const addStudent = () => {
+    const name = $("#newStudent").value.trim();
+    if (!name) return;
+    if (me.students.includes(name)) return toast("该学生已在名单中");
+    me.students.push(name);
+    Store.save();
+    renderRecite();
+  };
+  $("#addStudentBtn").onclick = addStudent;
+  $("#newStudent").addEventListener("keydown", e => { if (e.key === "Enter") addStudent(); });
+
+  /* 删除学生 */
+  document.querySelectorAll("[data-del]").forEach(b => b.onclick = () => {
+    const i = +b.dataset.del;
+    const name = me.students[i];
+    if (!confirm(`确定删除学生「${name}」吗？其背诵记录也将一并删除。`)) return;
+    me.students.splice(i, 1);
+    delete me.reciteLog[name];
+    Store.save();
+    renderRecite();
+  });
+
+  /* 打卡单元格 */
+  document.querySelectorAll(".cell-btn").forEach(b => b.onclick = () => {
+    const stu = b.dataset.stu;
+    const art = b.dataset.art;
+    me.reciteLog[stu] = me.reciteLog[stu] || {};
+    if (me.reciteLog[stu][art]) {
+      delete me.reciteLog[stu][art];   // 撤销
+      toast(`已撤销 ${stu} 的背诵记录`);
+    } else {
+      me.reciteLog[stu][art] = new Date().toISOString().slice(0, 10);
+      toast(`✅ 已记录：${stu} 背完此文`);
+    }
+    Store.save();
+    renderRecite();
+  });
+
+  /* 朗读示范 */
+  document.querySelectorAll("[data-listen]").forEach(b => b.onclick = () => {
+    const art = articles.find(a => a.id === b.dataset.listen);
+    if (art) speak(art.text, LANGS.find(l => l.code === reciteLang).speechLang);
+  });
+}
+
+/* ---------- 社区 ---------- */
+let communityPosts = [...SEED_POSTS];
+function renderCommunity() {
+  const me = Store.current();
+  mainView.innerHTML = `
+    <section class="section">
+      <div class="section-head"><h2>学习社区</h2><small>分享你的学习心得</small></div>
+
+      <div class="panel" style="margin-bottom:18px">
+        <h3>发布动态</h3>
+        <div class="field">
+          <textarea id="postContent" rows="3" placeholder="今天你学到了什么？"></textarea>
+        </div>
+        <div style="display:flex;gap:10px;align-items:center">
+          <select id="postLang" class="field" style="padding:9px 12px;border-radius:10px;border:1.5px solid var(--line)">
+            ${LANGS.map(l => `<option value="${l.code}">${l.flag} ${l.name}</option>`).join("")}
+          </select>
+          <button class="btn btn-primary" id="postBtn">发布</button>
+        </div>
+      </div>
+
+      <div id="postList"></div>
+    </section>
+  `;
+
+  $("#postBtn").onclick = () => {
+    const c = $("#postContent").value.trim();
+    if (!c) return toast("内容不能为空");
+    Store.track("post", { content: c, lang: $("#postLang").value });
+    communityPosts.unshift({
+      author: me.username, content: c, lang: $("#postLang").value,
+      likes: 0, tag: `${LANGS.find(l => l.code === $("#postLang").value).name}·我的分享`, mine: true,
+    });
+    toast("发布成功！");
+    renderCommunity();
+  };
+
+  /* 渲染列表 */
+  const list = $("#postList");
+  list.innerHTML = communityPosts.map((p, i) => `
+    <div class="post">
+      <div class="post-head">
+        <div class="avatar">${p.author[0]}</div>
+        <div>
+          <div style="font-weight:600">${p.author}</div>
+          <div style="font-size:12px;color:var(--ink-soft)">${p.mine ? "刚刚" : "社区推荐"}</div>
+        </div>
+      </div>
+      <p style="font-size:14.5px;line-height:1.6">${p.content}</p>
+      <div class="post-tags"><span class="tag"># ${p.tag}</span></div>
+      <button class="like-btn ${p._liked ? "liked" : ""}" data-i="${i}">
+        ${p._liked ? "💜" : "🤍"} 点赞 ${p.likes}
+      </button>
+    </div>
+  `).join("");
+
+  document.querySelectorAll(".like-btn").forEach(b => {
+    b.onclick = () => {
+      const i = +b.dataset.i;
+      const p = communityPosts[i];
+      if (!p._liked) { p.likes++; p._liked = true; } else { p.likes--; p._liked = false; }
+      renderCommunity();
+    };
+  });
+}
+
+/* ---------- 成就 ---------- */
+function renderAchievements() {
+  const me = Store.current();
+  const unlocked = new Set(me.achievements);
+  mainView.innerHTML = `
+    <section class="section">
+      <div class="section-head">
+        <h2>成就徽章</h2>
+        <small>已解锁 ${unlocked.size} / ${ACHIEVEMENTS.length}</small>
+      </div>
+      <div class="panel" style="margin-bottom:18px">
+        <div class="progress-bar"><div class="progress-fill" style="width:${Math.round(unlocked.size / ACHIEVEMENTS.length * 100)}%"></div></div>
+      </div>
+      <div class="ach-grid">
+        ${ACHIEVEMENTS.map(a => `
+          <div class="ach-card ${unlocked.has(a.id) ? "unlocked" : "locked"}">
+            <div class="a-icon">${a.icon}</div>
+            <h4>${a.name}</h4>
+            <p style="font-size:12.5px;color:var(--ink-soft);margin-top:6px">${a.desc}</p>
+            <p style="margin-top:8px;font-size:12px;font-weight:700;color:${unlocked.has(a.id) ? "var(--success)" : "var(--ink-soft)"}">
+              ${unlocked.has(a.id) ? "✅ 已解锁" : "🔒 未解锁"}
+            </p>
+          </div>
+        `).join("")}
+      </div>
+    </section>
+  `;
+}
+
+/* ---------- 启动 ---------- */
+function goLesson(langCode, levelId) {
+  // 进入对应语种的学习模块
+  learnLang = langCode;
+  toast(`已进入 ${LANGS.find(l => l.code === langCode).flag} ${levelId} 等级，开始练习吧`);
+  Router.go("learn");
+}
+
+/* 绑定导航 */
+document.querySelectorAll(".nav-link, .nav-brand").forEach(el => {
+  el.addEventListener("click", (e) => {
+    e.preventDefault();
+    const r = el.dataset.nav;
+    if (r) Router.go(r);
+  });
+});
+
+/* 若已登录则记录今日登录 */
+if (Store.current()) {
+  Store.track("login");
+}
+render();
