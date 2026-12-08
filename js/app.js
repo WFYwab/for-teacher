@@ -462,10 +462,10 @@ function renderLearnHub() {
   `;
 
   document.querySelectorAll("[data-ll]").forEach(b => b.onclick = () => {
-    learnLang = b.dataset.ll; render();
+    learnLang = b.dataset.ll; switchRecIfActive(); render();
   });
   document.querySelectorAll(".module-tab").forEach(t => t.onclick = () => {
-    learnModule = t.dataset.mod; render();
+    learnModule = t.dataset.mod; switchRecIfActive(); render();
   });
 
   renderModuleBody();
@@ -603,7 +603,30 @@ function maybePromoteLevel(lang) {
 
 /* ---- 3. 口语跟读 ---- */
 /* 录音模块全局状态（避免切句时残留 recorder） */
-let rec = { recorder: null, chunks: [], url: null, recording: false };
+let rec = { recorder: null, stream: null, chunks: [], url: null, recording: false, boundKey: null };
+
+/* 统一释放录音资源：停止 recorder、关闭麦克风、清掉 blob URL */
+function releaseRec(clearUrl = true) {
+  try { rec.stream?.getTracks().forEach(t => t.stop()); } catch (e) {}
+  rec.stream = null;
+  rec.recorder = null;
+  rec.recording = false;
+  if (clearUrl) {
+    if (rec.url) { try { URL.revokeObjectURL(rec.url); } catch (e) {} }
+    rec.url = null;
+    rec.chunks = [];
+    rec.boundKey = null;
+  }
+}
+
+/* 切换语言/模块时，若正在录音则提示并安全停止 */
+function switchRecIfActive() {
+  if (rec.recording) {
+    try { rec.recorder?.stop(); } catch (e) {}
+    releaseRec(true);
+    toast("已自动停止录音（切出了口语跟读）");
+  }
+}
 
 function renderSpeakModule(body) {
   const lines = SPEAK_LINES[learnLang] || SPEAK_LINES.en;
@@ -612,6 +635,10 @@ function renderSpeakModule(body) {
   const item = lines[si % lines.length];
   const lang = LANGS.find(l => l.code === learnLang).speechLang;
   const micOk = !!(navigator.mediaDevices && window.MediaRecorder);
+  /* 当前句子唯一标识：语言+句子序号 */
+  const myKey = `${learnLang}#${si}`;
+  /* 若录音绑定的不是当前句子（切了句/切了语言），先清空旧录音 */
+  if (rec.boundKey !== myKey) releaseRec(true);
 
   body.innerHTML = `
     <div class="quiz-meta"><span class="pill">${LANGS.find(l => l.code === learnLang).flag} 跟读 · 录音对比</span>
@@ -654,12 +681,17 @@ function renderSpeakModule(body) {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         rec.chunks = [];
+        rec.stream = stream;
+        rec.boundKey = myKey;               /* 绑定到当前句子 */
         rec.recorder = new MediaRecorder(stream);
         rec.recorder.ondataavailable = e => { if (e.data.size) rec.chunks.push(e.data); };
         rec.recorder.onstop = () => {
           if (rec.url) URL.revokeObjectURL(rec.url);
           rec.url = URL.createObjectURL(new Blob(rec.chunks, { type: "audio/webm" }));
           rec.recording = false;
+          /* 录音完成后立即释放麦克风，避免指示灯常亮 */
+          try { rec.stream?.getTracks().forEach(t => t.stop()); } catch (e) {}
+          rec.stream = null;
           render();
         };
         rec.recorder.start();
@@ -667,6 +699,7 @@ function renderSpeakModule(body) {
         render();
       } catch (err) {
         toast("无法访问麦克风：" + err.message);
+        releaseRec(true);
       }
     } else {
       rec.recorder?.stop();
@@ -683,7 +716,9 @@ function renderSpeakModule(body) {
 
   /* 下一句 */
   $("#sNext").onclick = () => {
+    /* 主动停止并清空当前句子的录音（包括麦克风释放） */
     if (rec.recording) { try { rec.recorder.stop(); } catch (e) {} }
+    releaseRec(true);
     me._sIdx = me._sIdx || {};
     me._sIdx[learnLang] = (si + 1) % lines.length;
     Store.save();
