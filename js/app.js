@@ -25,6 +25,7 @@ const Store = {
         wordsLearned: [],            // 已学单词 key
         quizAnswered: 0,
         quizCorrect: 0,
+        quizByLang: {},              // { en: {answered, correct}, ja: {...} } 按语言统计，用于升级判定
         speakDone: 0,
         listenDone: 0,
         loginDays: [],               // ["2026-12-08", ...]
@@ -74,6 +75,13 @@ const Store = {
         } else {
           s.dayStreak = 0;
         }
+        /* 按语言单独统计（升级判定用，避免跨语言串数据） */
+        if (payload.lang) {
+          s.quizByLang = s.quizByLang || {};
+          s.quizByLang[payload.lang] = s.quizByLang[payload.lang] || { answered: 0, correct: 0 };
+          s.quizByLang[payload.lang].answered++;
+          if (payload.correct) s.quizByLang[payload.lang].correct++;
+        }
         break;
       case "speak": s.speakDone++; break;
       case "listen": s.listenDone++; break;
@@ -119,6 +127,13 @@ const Store = {
 /* ---------- 工具 ---------- */
 const $ = (sel) => document.querySelector(sel);
 const mainView = $("#mainView");
+
+/* HTML 转义：所有用户输入拼进 innerHTML 前必须过一遍，防 XSS */
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[c]));
+}
 
 function toast(msg) {
   const t = document.createElement("div");
@@ -210,8 +225,8 @@ function renderNavUser() {
   }
   box.innerHTML = `
     <div style="display:flex;align-items:center;gap:10px">
-      <div class="avatar" title="${me.username}">${me.username[0].toUpperCase()}</div>
-      <span style="font-size:14px">${me.username}</span>
+      <div class="avatar" title="${esc(me.username)}">${esc(me.username[0].toUpperCase())}</div>
+      <span style="font-size:14px">${esc(me.username)}</span>
       <button class="btn-ghost btn" id="logoutBtn">退出</button>
     </div>`;
   $("#logoutBtn").onclick = () => {
@@ -293,7 +308,7 @@ function renderHome() {
 
   mainView.innerHTML = `
     <section class="hero">
-      <h1>你好，${me.username}！今天也要精进你的语言 🚀</h1>
+      <h1>你好，${esc(me.username)}！今天也要精进你的语言 🚀</h1>
       <p>沉浸式多语种学习平台：分级课程 + 四大互动模块 + 进度追踪 + 个性化推荐。建议从 ${prefer.flag} ${prefer.name} 开始。</p>
       <div class="hero-actions">
         <button class="btn btn-lg" id="heroStart">开始今日学习</button>
@@ -568,7 +583,7 @@ function renderQuizModule(body) {
         : `<div class="panel" style="padding:12px"><b style="color:var(--danger)">❌ 再想想</b><p style="font-size:13.5px;color:var(--ink-soft);margin-top:4px">${item.note}</p></div>
            <button class="btn btn-primary" style="margin-top:10px" id="qNext">下一题 →</button>`;
 
-      const unlocked = Store.track("quiz", { correct });
+      const unlocked = Store.track("quiz", { correct, lang: learnLang });
       showAchievement(unlocked);
 
       /* 升级判定：某语种累计正确完成 ≥ 3 题且本等级就是当前等级，尝试升级 */
@@ -582,13 +597,15 @@ function renderQuizModule(body) {
   });
 }
 
-/* 升级规则（个性化路径推荐引擎） */
+/* 升级规则（个性化路径推荐引擎）
+   关键：按当前语种单独统计答题数/正确率，避免英语数据污染日语升级判定 */
 function maybePromoteLevel(lang) {
   const me = Store.current();
   const idx = currentLevelIdx(lang);
   if (idx >= LEVELS.length - 1) return;
-  // 简单启发：该用户在当前等级做过的题数 >= 3 且正确率 >= 60%
-  if (me.stats.quizAnswered >= 3 && me.stats.quizCorrect / me.stats.quizAnswered >= 0.6) {
+  const byLang = (me.stats.quizByLang || {})[lang];
+  /* 该语种累计答题 >= 3 且该语种正确率 >= 60% */
+  if (byLang && byLang.answered >= 3 && byLang.correct / byLang.answered >= 0.6) {
     const nextLv = LEVELS[idx + 1].id;
     if (me.progress[lang] !== nextLv) {
       me.progress[lang] = nextLv;
@@ -741,14 +758,17 @@ function renderListenModule(body) {
   const item = lines[li % lines.length];
   const lang = LANGS.find(l => l.code === learnLang).speechLang;
 
-  /* 生成 4 个选项（3 个干扰 + 1 正确） */
+  /* 生成 4 个选项（正确 + 3 个干扰）。
+     注意：每语言翻译池只有 3 条，若强行凑 4 个「不同」值会死循环，
+     所以干扰项按「先去重、不够再允许重复」填充 */
   const pool = lines.map(x => x.t);
   const correct = item.t;
+  const distractors = pool.filter(t => t !== correct);
   const opts = [correct];
-  while (opts.length < 4) {
-    const r = pool[Math.floor(Math.random() * pool.length)];
-    if (!opts.includes(r)) opts.push(r);
-  }
+  /* 先用不重复的干扰项 */
+  for (const d of distractors) { if (opts.length < 4) opts.push(d); }
+  /* 仍不足 4 个，则随机补允许重复（仅当池极小时才发生） */
+  while (opts.length < 4) { opts.push(distractors[Math.floor(Math.random() * distractors.length)]); }
   opts.sort(() => Math.random() - 0.5);
 
   body.innerHTML = `
@@ -885,7 +905,7 @@ function renderRecite() {
               ? `<p style="color:var(--ink-soft);font-size:13.5px">还没有学生，先在上方添加吧。</p>`
               : students.map((name, i) => `
                 <div class="student-row" data-i="${i}">
-                  <span>${name}</span>
+                  <span>${esc(name)}</span>
                   <button class="mini-del" data-del="${i}" title="删除该学生">✕</button>
                 </div>`).join("")}
           </div>
@@ -912,12 +932,12 @@ function renderRecite() {
                   const done = articles.filter(a => rec[a.id]).length;
                   return `
                   <tr>
-                    <td class="stu-name">${name}</td>
+                    <td class="stu-name">${esc(name)}</td>
                     ${articles.map(a => {
                       const d = rec[a.id];
                       return `<td>
                         <button class="cell-btn ${d ? "done" : ""}"
-                                data-stu="${name}" data-art="${a.id}" title="${d ? "背于 " + d + "，点击撤销" : "点击标记为已背完"}">
+                                data-stu="${esc(name)}" data-art="${a.id}" title="${d ? "背于 " + d + "，点击撤销" : "点击标记为已背完"}">
                           ${d ? "✅" : "⭕"}
                         </button>
                       </td>`;
@@ -1065,7 +1085,7 @@ function renderTeacher() {
             <tbody>
               ${stuRows.map(r => `
                 <tr>
-                  <td class="stu-name">${r.name}</td>
+                  <td class="stu-name">${esc(r.name)}</td>
                   ${Object.keys(totalByLang).map(lg => `<td>${r.perLang[lg]} / ${totalByLang[lg]}</td>`).join("")}
                   <td>
                     <div style="display:flex;align-items:center;gap:8px;justify-content:center">
@@ -1084,7 +1104,7 @@ function renderTeacher() {
         <h3>💡 教学建议（系统自动生成）</h3>
         <ul style="line-height:2;font-size:14px;color:var(--ink)">
           ${stuRows.length === 0 ? `<li>先在「背诵打卡」页添加学生名单。</li>` : ""}
-          ${stuRows.some(r => r.pct < 30) ? `<li>⚠️ <b>${stuRows.filter(r => r.pct < 30).map(r => r.name).join("、")}</b> 背诵完成度不足 30%，建议单独跟进。</li>` : `<li>✅ 所有学生背诵完成度都不低于 30%。</li>`}
+          ${stuRows.some(r => r.pct < 30) ? `<li>⚠️ <b>${stuRows.filter(r => r.pct < 30).map(r => esc(r.name)).join("、")}</b> 背诵完成度不足 30%，建议单独跟进。</li>` : `<li>✅ 所有学生背诵完成度都不低于 30%。</li>`}
           <li>📚 当前共 ${Object.values(totalByLang).reduce((a, b) => a + b, 0)} 篇背诵文章（英/日/韩分级短文）。</li>
           <li>🎤 学生口语跟读录音可在「学习模块 → 口语跟读」中现场回放对比示范。</li>
         </ul>
@@ -1151,14 +1171,14 @@ function renderCommunity() {
   list.innerHTML = communityPosts.map((p, i) => `
     <div class="post">
       <div class="post-head">
-        <div class="avatar">${p.author[0]}</div>
+        <div class="avatar">${esc(p.author[0])}</div>
         <div>
-          <div style="font-weight:600">${p.author}</div>
+          <div style="font-weight:600">${esc(p.author)}</div>
           <div style="font-size:12px;color:var(--ink-soft)">${p.mine ? "刚刚" : "社区推荐"}</div>
         </div>
       </div>
-      <p style="font-size:14.5px;line-height:1.6">${p.content}</p>
-      <div class="post-tags"><span class="tag"># ${p.tag}</span></div>
+      <p style="font-size:14.5px;line-height:1.6">${esc(p.content)}</p>
+      <div class="post-tags"><span class="tag"># ${esc(p.tag)}</span></div>
       <button class="like-btn ${p._liked ? "liked" : ""}" data-i="${i}">
         ${p._liked ? "💜" : "🤍"} 点赞 ${p.likes}
       </button>
