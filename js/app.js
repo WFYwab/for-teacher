@@ -686,13 +686,20 @@ function renderSpeakModule(body) {
         rec.recorder = new MediaRecorder(stream);
         rec.recorder.ondataavailable = e => { if (e.data.size) rec.chunks.push(e.data); };
         rec.recorder.onstop = () => {
-          if (rec.url) URL.revokeObjectURL(rec.url);
-          rec.url = URL.createObjectURL(new Blob(rec.chunks, { type: "audio/webm" }));
-          rec.recording = false;
-          /* 录音完成后立即释放麦克风，避免指示灯常亮 */
+          /* 先释放麦克风，无论如何都要关 */
           try { rec.stream?.getTracks().forEach(t => t.stop()); } catch (e) {}
           rec.stream = null;
-          render();
+          rec.recording = false;
+          /* 只有当 recorder 仍绑定当前句子时，才保留录音并刷新；
+             若已切句/切走，则静默丢弃这段录音，避免错配 */
+          if (rec.boundKey === myKey) {
+            if (rec.url) URL.revokeObjectURL(rec.url);
+            rec.url = URL.createObjectURL(new Blob(rec.chunks, { type: "audio/webm" }));
+            /* 仅当当前仍在口语跟读模块时才刷新，避免切到别的 tab 被意外重置 */
+            if (Router.route === "learn" && learnModule === "speak") render();
+          } else {
+            rec.chunks = [];
+          }
         };
         rec.recorder.start();
         rec.recording = true;
@@ -718,7 +725,7 @@ function renderSpeakModule(body) {
   $("#sNext").onclick = () => {
     /* 主动停止并清空当前句子的录音（包括麦克风释放） */
     if (rec.recording) { try { rec.recorder.stop(); } catch (e) {} }
-    releaseRec(true);
+    releaseRec(true);          /* boundKey 置空，onstop 回调会走 else 分支丢弃旧录音 */
     me._sIdx = me._sIdx || {};
     me._sIdx[learnLang] = (si + 1) % lines.length;
     Store.save();
@@ -1208,6 +1215,8 @@ document.querySelectorAll(".nav-link, .nav-brand").forEach(el => {
   el.addEventListener("click", (e) => {
     e.preventDefault();
     const r = el.dataset.nav;
+    /* 切走页面前，若正在录音则安全停止 */
+    if (r && typeof switchRecIfActive === "function") switchRecIfActive();
     if (r) Router.go(r);
   });
 });
