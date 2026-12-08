@@ -192,6 +192,7 @@ function render() {
     case "learn":        renderLearnHub(); break;
     case "progress":     renderProgress(); break;
     case "recite":       renderRecite(); break;
+    case "teacher":      renderTeacher(); break;
     case "community":   renderCommunity(); break;
     case "achievements": renderAchievements(); break;
     default:             renderHome();
@@ -601,35 +602,88 @@ function maybePromoteLevel(lang) {
 }
 
 /* ---- 3. 口语跟读 ---- */
+/* 录音模块全局状态（避免切句时残留 recorder） */
+let rec = { recorder: null, chunks: [], url: null, recording: false };
+
 function renderSpeakModule(body) {
   const lines = SPEAK_LINES[learnLang] || SPEAK_LINES.en;
   const me = Store.current();
   const si = me._sIdx?.[learnLang] ?? 0;
   const item = lines[si % lines.length];
   const lang = LANGS.find(l => l.code === learnLang).speechLang;
+  const micOk = !!(navigator.mediaDevices && window.MediaRecorder);
 
   body.innerHTML = `
-    <div class="quiz-meta"><span class="pill">${LANGS.find(l => l.code === learnLang).flag} 跟读</span>
+    <div class="quiz-meta"><span class="pill">${LANGS.find(l => l.code === learnLang).flag} 跟读 · 录音对比</span>
       <span class="pill">已跟读 ${me.stats.speakDone} 句</span></div>
     <div class="speak-box">
-      <div style="font-size:13px;color:var(--ink-soft)">{{ 原句 }} · 听示范 → 跟读 → 标记完成</div>
+      <div style="font-size:13px;color:var(--ink-soft)">三步：① 听示范 → ② 点录音跟读 → ③ 回放对比</div>
       <div class="speak-sentence">${item.s}</div>
       <div class="speak-trans">${item.t}</div>
-      <button class="round-btn" id="playTts" title="播放示范">🔊</button>
-      <button class="round-btn" id="markSpeakDone" title="我已跟读完" style="margin-left:14px;background:var(--success)">✅</button>
-    </div>
-    <div style="text-align:center;margin-top:8px">
-      <button class="btn" id="sNext">下一句 →</button>
+
+      <div class="compare-row">
+        <div class="compare-col">
+          <div class="compare-label">🔊 标准示范</div>
+          <button class="btn btn-primary" id="playTts">播放示范</button>
+        </div>
+        <div class="vs">VS</div>
+        <div class="compare-col">
+          <div class="compare-label">🎙 你的录音</div>
+          <button class="round-btn" id="toggleRec" title="点击开始/停止录音">${rec.recording ? "⏺" : "🎤"}</button>
+          <audio id="myPlayback" controls style="width:100%;margin-top:8px;${rec.url ? "display:block" : "display:none"}" ${rec.url ? `src="${rec.url}"` : ""}></audio>
+        </div>
+      </div>
+
+      <div id="recStatus" class="rec-status">${rec.recording ? "🔴 录音中… 再点一次停止" : (rec.url ? "✅ 已录好，点上方播放器回听" : (micOk ? "点击 🎤 开始录你的跟读" : "⚠️ 当前环境不支持麦克风录音（需要 HTTPS 或 localhost）"))}</div>
+
+      <div style="margin-top:14px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
+        <button class="btn btn-success" id="markSpeakDone">✅ 我读好了，记录</button>
+        <button class="btn" id="sNext">下一句 →</button>
+      </div>
     </div>
   `;
 
+  /* 播放示范 */
   $("#playTts").onclick = () => speak(item.s, lang);
+
+  /* 录音开关 */
+  const toggle = $("#toggleRec");
+  toggle.onclick = async () => {
+    if (!micOk) return toast("当前浏览器/环境不支持录音");
+    if (!rec.recording) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        rec.chunks = [];
+        rec.recorder = new MediaRecorder(stream);
+        rec.recorder.ondataavailable = e => { if (e.data.size) rec.chunks.push(e.data); };
+        rec.recorder.onstop = () => {
+          if (rec.url) URL.revokeObjectURL(rec.url);
+          rec.url = URL.createObjectURL(new Blob(rec.chunks, { type: "audio/webm" }));
+          rec.recording = false;
+          render();
+        };
+        rec.recorder.start();
+        rec.recording = true;
+        render();
+      } catch (err) {
+        toast("无法访问麦克风：" + err.message);
+      }
+    } else {
+      rec.recorder?.stop();
+    }
+  };
+
+  /* 记录完成 */
   $("#markSpeakDone").onclick = () => {
+    if (rec.recording) return toast("请先停止录音再记录");
     const unlocked = Store.track("speak");
     showAchievement(unlocked);
     toast("已记录一次跟读 ✅");
   };
+
+  /* 下一句 */
   $("#sNext").onclick = () => {
+    if (rec.recording) { try { rec.recorder.stop(); } catch (e) {} }
     me._sIdx = me._sIdx || {};
     me._sIdx[learnLang] = (si + 1) % lines.length;
     Store.save();
@@ -901,6 +955,113 @@ function renderRecite() {
   document.querySelectorAll("[data-listen]").forEach(b => b.onclick = () => {
     const art = articles.find(a => a.id === b.dataset.listen);
     if (art) speak(art.text, LANGS.find(l => l.code === reciteLang).speechLang);
+  });
+}
+
+/* ---------- 教师后台 ---------- */
+function renderTeacher() {
+  const me = Store.current();
+  if (!Array.isArray(me.students)) me.students = [];
+  if (!me.reciteLog) me.reciteLog = {};
+  const students = me.students;
+
+  /* 汇总每语言每文章总数 */
+  const totalByLang = {};
+  Object.keys(RECITE_ARTICLES).forEach(lg => totalByLang[lg] = RECITE_ARTICLES[lg].length);
+
+  /* 每学生背诵总数（跨语言） */
+  const stuRows = students.map(name => {
+    const rec = me.reciteLog[name] || {};
+    const doneIds = Object.keys(rec);
+    /* 分语言统计 */
+    const perLang = {};
+    Object.keys(totalByLang).forEach(lg => {
+      perLang[lg] = RECITE_ARTICLES[lg].filter(a => rec[a.id]).length;
+    });
+    const doneTotal = doneIds.length;
+    const allTotal = Object.values(totalByLang).reduce((a, b) => a + b, 0);
+    const pct = allTotal ? Math.round(doneTotal / allTotal * 100) : 0;
+    return { name, doneTotal, allTotal, pct, perLang, lastDate: doneIds.map(id => rec[id]).sort().pop() || "—" };
+  });
+
+  /* 班级整体统计 */
+  const avgPct = stuRows.length ? Math.round(stuRows.reduce((s, r) => s + r.pct, 0) / stuRows.length) : 0;
+  const allDone = stuRows.reduce((s, r) => s + r.doneTotal, 0);
+
+  mainView.innerHTML = `
+    <section class="section">
+      <div class="section-head">
+        <h2>🧑‍🏫 教师后台</h2>
+        <small>班级背诵 & 学习情况总览</small>
+      </div>
+
+      <div class="stat-grid">
+        <div class="stat-card"><div class="num">${students.length}</div><div class="lbl">在册学生</div></div>
+        <div class="stat-card"><div class="num">${avgPct}%</div><div class="lbl">班级平均背诵完成度</div></div>
+        <div class="stat-card"><div class="num">${allDone}</div><div class="lbl">累计背诵完成次数</div></div>
+        <div class="stat-card"><div class="num">${me.stats.loginDays.length}</div><div class="lbl">教师本人活跃天数</div></div>
+      </div>
+
+      <div class="panel">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+          <h3>📊 学生背诵明细表</h3>
+          <button class="btn btn-ghost" id="exportCsv">⬇️ 导出 CSV</button>
+        </div>
+        ${students.length === 0
+          ? `<p style="color:var(--ink-soft)">还没有学生。请到「背诵打卡」页先添加学生名单。</p>`
+          : `
+          <div style="overflow-x:auto">
+          <table class="recite-table">
+            <thead>
+              <tr>
+                <th>学生</th>
+                ${Object.keys(totalByLang).map(lg => `<th>${LANGS.find(l => l.code === lg).flag} ${LANGS.find(l => l.code === lg).name}<br><small>已背/共</small></th>`).join("")}
+                <th>总完成度</th>
+                <th>最近背诵日期</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${stuRows.map(r => `
+                <tr>
+                  <td class="stu-name">${r.name}</td>
+                  ${Object.keys(totalByLang).map(lg => `<td>${r.perLang[lg]} / ${totalByLang[lg]}</td>`).join("")}
+                  <td>
+                    <div style="display:flex;align-items:center;gap:8px;justify-content:center">
+                      <div class="progress-bar" style="width:80px"><div class="progress-fill" style="width:${r.pct}%"></div></div>
+                      <span style="font-weight:700">${r.pct}%</span>
+                    </div>
+                  </td>
+                  <td style="font-size:12.5px">${r.lastDate}</td>
+                </tr>`).join("")}
+            </tbody>
+          </table>
+          </div>`}
+      </div>
+
+      <div class="panel" style="margin-top:18px">
+        <h3>💡 教学建议（系统自动生成）</h3>
+        <ul style="line-height:2;font-size:14px;color:var(--ink)">
+          ${stuRows.length === 0 ? `<li>先在「背诵打卡」页添加学生名单。</li>` : ""}
+          ${stuRows.some(r => r.pct < 30) ? `<li>⚠️ <b>${stuRows.filter(r => r.pct < 30).map(r => r.name).join("、")}</b> 背诵完成度不足 30%，建议单独跟进。</li>` : `<li>✅ 所有学生背诵完成度都不低于 30%。</li>`}
+          <li>📚 当前共 ${Object.values(totalByLang).reduce((a, b) => a + b, 0)} 篇背诵文章（英/日/韩分级短文）。</li>
+          <li>🎤 学生口语跟读录音可在「学习模块 → 口语跟读」中现场回放对比示范。</li>
+        </ul>
+      </div>
+    </section>
+  `;
+
+  /* 导出 CSV */
+  $("#exportCsv")?.addEventListener("click", () => {
+    if (!stuRows.length) return toast("没有可导出的学生数据");
+    const header = ["学生", ...Object.keys(totalByLang).map(lg => `${LANGS.find(l => l.code === lg).name}已背`), "总完成度%", "最近背诵日期"];
+    const lines = stuRows.map(r => [r.name, ...Object.keys(totalByLang).map(lg => `${r.perLang[lg]}/${totalByLang[lg]}`), r.pct, r.lastDate]);
+    const csv = [header, ...lines].map(row => row.join(",")).join("\n");
+    const blob = new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `班级背诵明细_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    toast("已导出 CSV ✅");
   });
 }
 
