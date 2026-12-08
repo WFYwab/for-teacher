@@ -1097,8 +1097,8 @@ function renderTeacher() {
     if (!stuRows.length) return toast("没有可导出的学生数据");
     const header = ["学生", ...Object.keys(totalByLang).map(lg => `${LANGS.find(l => l.code === lg).name}已背`), "总完成度%", "最近背诵日期"];
     const lines = stuRows.map(r => [r.name, ...Object.keys(totalByLang).map(lg => `${r.perLang[lg]}/${totalByLang[lg]}`), r.pct, r.lastDate]);
-    /* CSV 字段转义：含逗号/双引号/换行时包双引号，内部双引号翻倍 */
-    const escCsv = v => { const s = String(v ?? ""); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    /* CSV 字段转义：含逗号/双引号/换行(\r或\n)时包双引号，内部双引号翻倍 */
+    const escCsv = v => { const s = String(v ?? ""); return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
     const csv = [header, ...lines].map(row => row.map(escCsv).join(",")).join("\n");
     const blob = new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" });
     const a = document.createElement("a");
