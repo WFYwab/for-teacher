@@ -607,6 +607,7 @@ let rec = { recorder: null, stream: null, chunks: [], url: null, recording: fals
 
 /* 统一释放录音资源：停止 recorder、关闭麦克风、清掉 blob URL */
 function releaseRec(clearUrl = true) {
+  try { rec.recorder?.stop(); } catch (e) {}   /* 触发 onstop 走丢弃分支 */
   try { rec.stream?.getTracks().forEach(t => t.stop()); } catch (e) {}
   rec.stream = null;
   rec.recorder = null;
@@ -723,9 +724,8 @@ function renderSpeakModule(body) {
 
   /* 下一句 */
   $("#sNext").onclick = () => {
-    /* 主动停止并清空当前句子的录音（包括麦克风释放） */
-    if (rec.recording) { try { rec.recorder.stop(); } catch (e) {} }
-    releaseRec(true);          /* boundKey 置空，onstop 回调会走 else 分支丢弃旧录音 */
+    /* 统一释放：releaseRec 内部会停 recorder + 关麦克风 + 置空 boundKey */
+    releaseRec(true);
     me._sIdx = me._sIdx || {};
     me._sIdx[learnLang] = (si + 1) % lines.length;
     Store.save();
@@ -1097,7 +1097,9 @@ function renderTeacher() {
     if (!stuRows.length) return toast("没有可导出的学生数据");
     const header = ["学生", ...Object.keys(totalByLang).map(lg => `${LANGS.find(l => l.code === lg).name}已背`), "总完成度%", "最近背诵日期"];
     const lines = stuRows.map(r => [r.name, ...Object.keys(totalByLang).map(lg => `${r.perLang[lg]}/${totalByLang[lg]}`), r.pct, r.lastDate]);
-    const csv = [header, ...lines].map(row => row.join(",")).join("\n");
+    /* CSV 字段转义：含逗号/双引号/换行时包双引号，内部双引号翻倍 */
+    const escCsv = v => { const s = String(v ?? ""); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    const csv = [header, ...lines].map(row => row.map(escCsv).join(",")).join("\n");
     const blob = new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
