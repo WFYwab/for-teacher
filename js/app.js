@@ -1159,24 +1159,28 @@ function renderCommunity() {
   $("#postBtn").onclick = () => {
     const c = $("#postContent").value.trim();
     if (!c) return toast("内容不能为空");
+    /* 帖子直接持久化进 me.stats.posts，渲染时从那里读，刷新不丢失 */
     Store.track("post", { content: c, lang: $("#postLang").value });
-    communityPosts.unshift({
-      author: me.username, content: c, lang: $("#postLang").value,
-      likes: 0, tag: `${LANGS.find(l => l.code === $("#postLang").value).name}·我的分享`, mine: true,
-    });
     toast("发布成功！");
     renderCommunity();
   };
 
-  /* 渲染列表 */
+  /* 渲染列表：把种子帖 + 当前用户持久化的帖子（me.stats.posts）合并显示，
+     解决刷新后用户自己的帖子丢失问题 */
+  const myPosts = (me.stats.posts || []).map(p => ({
+    author: me.username, content: p.content, lang: p.lang,
+    likes: p.likes || 0, tag: `${LANGS.find(l => l.code === p.lang)?.name || ""}·我的分享`, mine: true,
+  }));
+  const allPosts = [...myPosts, ...communityPosts];
+
   const list = $("#postList");
-  list.innerHTML = communityPosts.map((p, i) => `
+  list.innerHTML = allPosts.map((p, i) => `
     <div class="post">
       <div class="post-head">
         <div class="avatar">${esc(p.author[0])}</div>
         <div>
           <div style="font-weight:600">${esc(p.author)}</div>
-          <div style="font-size:12px;color:var(--ink-soft)">${p.mine ? "刚刚" : "社区推荐"}</div>
+          <div style="font-size:12px;color:var(--ink-soft)">${p.mine ? "我发布的" : "社区推荐"}</div>
         </div>
       </div>
       <p style="font-size:14.5px;line-height:1.6">${esc(p.content)}</p>
@@ -1190,19 +1194,26 @@ function renderCommunity() {
   document.querySelectorAll(".like-btn").forEach(b => {
     b.onclick = () => {
       const i = +b.dataset.i;
-      const p = communityPosts[i];
+      const p = allPosts[i];
       const cur = Store.current();
+      /* 定位该用户帖子在 stats.posts 中的索引（mine 的帖子前面就是 myPosts） */
+      const myIdx = i;   // myPosts 在前，索引即 stats.posts 里的位置（最新发帖 unshift 进 track，顺序需对齐）
       if (!p._liked) {
         p.likes++; p._liked = true;
         /* 若点赞的是「我自己发的帖子」，计入被点赞数，触发 post_like_50 成就 */
         if (p.mine && cur) {
           cur.stats.likesReceived = (cur.stats.likesReceived || 0) + 1;
+          /* 持久化该帖子的点赞数到对应的 stats.posts */
+          const sp = (cur.stats.posts || [])[myIdx];
+          if (sp) sp.likes = p.likes;
           const unlocked = Store.checkAchievements(cur);
           showAchievement(unlocked);
         }
       } else {
         p.likes--; p._liked = false;
         if (p.mine && cur && cur.stats.likesReceived > 0) cur.stats.likesReceived--;
+        const sp2 = (cur.stats.posts || [])[myIdx];
+        if (sp2) sp2.likes = p.likes;
       }
       Store.save();
       renderCommunity();
