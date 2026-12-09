@@ -1067,11 +1067,13 @@ function renderTeacher() {
       </div>
 
       <div class="panel">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px">
           <h3>📊 学生背诵明细表</h3>
-          <div style="display:flex;gap:8px">
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
             <button class="btn btn-ghost" id="exportCsv">⬇️ 导出 CSV</button>
             <button class="btn btn-ghost" id="genReport">📰 生成学习周报</button>
+            <button class="btn btn-ghost" id="exportClass">📤 导出班级数据</button>
+            <button class="btn btn-ghost" id="importClass">📥 导入班级数据</button>
           </div>
         </div>
         ${students.length === 0
@@ -1131,6 +1133,70 @@ function renderTeacher() {
     a.download = `班级背诵明细_${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     toast("已导出 CSV ✅");
+  });
+
+  /* 📤 导出班级数据（JSON 文件，发给学生导入） */
+  $("#exportClass")?.addEventListener("click", () => {
+    if (!students.length) return toast("没有学生数据可导出");
+    const data = {
+      version: 1,
+      exportDate: new Date().toISOString(),
+      students: students,
+      reciteLog: me.reciteLog,
+    };
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `班级数据_${new Date().toISOString().slice(0,10)}.json`;
+    a.click();
+    toast("已导出班级数据 JSON ✅，可发给学生导入");
+  });
+
+  /* 📥 导入班级数据（学生从教师处拿到的 JSON 文件） */
+  $("#importClass")?.addEventListener("click", () => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = ".json";
+    input.onchange = () => {
+      const file = input.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const data = JSON.parse(reader.result);
+          if (!data.students || !Array.isArray(data.students)) {
+            return toast("文件格式不对，不是有效的班级数据");
+          }
+          /* 合并导入：学生名单取并集，背诵记录按"谁背得多"保留 */
+          const importedStudents = data.students;
+          const importedLog = data.reciteLog || {};
+
+          let addedStu = 0, addedRecite = 0;
+          importedStudents.forEach(name => {
+            if (!me.students.includes(name)) {
+              me.students.push(name);
+              addedStu++;
+            }
+          });
+          Object.keys(importedLog).forEach(stu => {
+            if (!me.reciteLog[stu]) me.reciteLog[stu] = {};
+            Object.keys(importedLog[stu]).forEach(art => {
+              if (!me.reciteLog[stu][art]) {
+                me.reciteLog[stu][art] = importedLog[stu][art];
+                addedRecite++;
+              }
+            });
+          });
+          Store.save();
+          renderTeacher();
+          toast(`导入成功：新增 ${addedStu} 名学生、${addedRecite} 条背诵记录`);
+        } catch (e) {
+          toast("JSON 解析失败，文件可能已损坏");
+        }
+      };
+      reader.readAsText(file);
+    };
+    input.click();
   });
 
   /* 生成学习周报（精美 HTML 卡片，可打印导出 PDF） */
