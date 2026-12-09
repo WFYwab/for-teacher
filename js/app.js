@@ -299,6 +299,47 @@ function submitAuth() {
     showAchievement(unlocked);
   }
   Router.go("home");
+  /* 首次登录/注册时弹出使用引导 */
+  const cur = Store.current();
+  if (cur && !cur.stats.guideShown) { cur.stats.guideShown = true; Store.save(); setTimeout(showGuide, 400); }
+}
+
+/* ---------- 使用引导弹窗（首次进入自动弹出，也可随时从首页打开） ---------- */
+function showGuide() {
+  const old = $("#guideModal"); if (old) old.remove();
+  const items = [
+    ["🎓 分级课程", "切换语言（英/日/韩），从 A1 逐级解锁。某等级做满 3 题且正确率≥60% 自动升到下一级，数据按语言独立统计。"],
+    ["🃏 单词记忆", "「学习模块 → 单词」：点击卡片翻转看释义，会的点「已掌握」，不会的继续刷。"],
+    ["🧩 语法练习", "「学习模块 → 语法」：四选一选择题，答错会自动进错题记忆，可反复练。"],
+    ["🎤 口语跟读", "「学习模块 → 口语」：先点喇叭听标准发音，再点录音按钮跟读，停止后可左右对比回放。录音中切走页面会自动停止。"],
+    ["🎧 听力训练", "「学习模块 → 听力」：点喇叭听句子，从 4 个翻译里选出正确含义。"],
+    ["📊 进度追踪", "「进度」页查看单词数、正确率、跟读/听力次数，以及 24 天学习热力图（有登录的天才会点亮）。"],
+    ["📝 背诵打卡", "「背诵打卡」页：老师先在「学生名单」添加学生，然后在学生×文章矩阵里点单元格 = 记录该生背完此文，再点一次撤销。"],
+    ["🧑‍🏫 教师后台", "查看全班背诵明细表、导出 CSV、生成学习周报（可打印存 PDF）；「导出班级数据」生成 JSON 发给学生，学生「导入班级数据」即可合并查看。"],
+    ["👥 社区成就", "「社区」发帖/点赞，「成就」页查看已解锁的徽章，共 11 个等你收集。"],
+  ];
+  const box = document.createElement("div");
+  box.id = "guideModal";
+  box.style.cssText = "position:fixed;inset:0;background:rgba(20,20,40,.55);display:flex;align-items:center;justify-content:center;z-index:9999;padding:16px";
+  box.innerHTML = `
+    <div style="background:#fff;border-radius:16px;max-width:560px;width:100%;max-height:85vh;overflow-y:auto;padding:24px;box-shadow:0 20px 60px rgba(0,0,0,.3)">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+        <h2 style="margin:0">👋 欢迎使用 LinguaSphere</h2>
+        <button id="guideClose" style="border:none;background:none;font-size:22px;cursor:pointer">✕</button>
+      </div>
+      <p style="color:#666;margin:0 0 16px;font-size:14px">30 秒了解各功能怎么用 👇</p>
+      ${items.map(([t, d]) => `
+        <div style="padding:12px 0;border-bottom:1px solid #f0f0f0">
+          <div style="font-weight:600;margin-bottom:4px">${t}</div>
+          <div style="font-size:13px;color:#555;line-height:1.6">${d}</div>
+        </div>`).join("")}
+      <button id="guideOk" style="margin-top:16px;width:100%;padding:12px;border:none;border-radius:10px;background:linear-gradient(135deg,#FF6B6B,#FFB347);color:#fff;font-size:15px;font-weight:600;cursor:pointer">开始学习 🚀</button>
+    </div>`;
+  document.body.appendChild(box);
+  const close = () => box.remove();
+  box.querySelector("#guideClose").onclick = close;
+  box.querySelector("#guideOk").onclick = close;
+  box.onclick = e => { if (e.target === box) close(); };
 }
 
 /* ---------- 首页 ---------- */
@@ -314,6 +355,7 @@ function renderHome() {
       <div class="hero-actions">
         <button class="btn btn-lg" id="heroStart">开始今日学习</button>
         <button class="btn btn-lg btn-ghost" id="heroPath">查看个性化路径</button>
+        <button class="btn btn-lg btn-ghost" id="heroGuide">📖 使用指南</button>
       </div>
     </section>
 
@@ -355,6 +397,7 @@ function renderHome() {
 
   $("#heroStart").onclick = () => Router.go("learn");
   $("#heroPath").onclick = () => Router.go("courses");
+  $("#heroGuide").onclick = showGuide;
   document.querySelectorAll(".quick-card").forEach(c =>
     c.onclick = () => Router.go(c.dataset.g)
   );
