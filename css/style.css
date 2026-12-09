@@ -277,6 +277,44 @@ img{max-width:100%;display:block}
   border:1px solid var(--line);padding:10px 8px;text-align:center;
 }
 .recite-table thead th{background:#f4f6fc;font-size:12.5px;color:var(--ink-soft);line-height:1.5}
+
+/* 学习周报弹窗 */
+.report-modal{
+  position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:999;
+  display:flex;align-items:center;justify-content:center;padding:20px;
+}
+.report-card{
+  background:#fff;border-radius:16px;padding:32px;max-width:720px;width:100%;
+  max-height:85vh;overflow-y:auto;box-shadow:0 20px 60px rgba(0,0,0,.2);
+}
+.report-head{
+  display:flex;justify-content:space-between;align-items:flex-start;
+  padding-bottom:16px;border-bottom:2px solid #f0f2f5;margin-bottom:20px;
+}
+.report-stats{
+  display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:24px;
+}
+.report-stat{
+  background:#f8f9fc;border-radius:12px;padding:16px;text-align:center;
+}
+.report-stat b{font-size:28px;display:block;color:var(--primary)}
+.report-stat span{font-size:12px;color:var(--ink-soft)}
+.report-section{margin-bottom:20px}
+.report-section h3{margin:0 0 8px;font-size:15px}
+.report-section ol{margin:0;padding-left:20px;line-height:2}
+.report-section p{margin:0;line-height:1.8;font-size:14px}
+.report-footer{
+  border-top:1px solid #f0f2f5;padding-top:12px;margin-top:20px;text-align:center;
+}
+
+/* 打印时只保留卡片 */
+@media print{
+  body *{visibility:hidden}
+  .report-modal,.report-modal *{visibility:visible}
+  .report-modal{position:absolute;inset:0;background:none;padding:0}
+  .report-card{box-shadow:none;max-height:none}
+  #reportPrint,#reportClose{display:none}
+}
 .recite-table .stu-name{font-weight:600;background:#fafbff;white-space:nowrap}
 .recite-table .done-count{font-weight:700;color:var(--primary)}
 .cell-btn{

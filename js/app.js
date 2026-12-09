@@ -1069,7 +1069,10 @@ function renderTeacher() {
       <div class="panel">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
           <h3>📊 学生背诵明细表</h3>
-          <button class="btn btn-ghost" id="exportCsv">⬇️ 导出 CSV</button>
+          <div style="display:flex;gap:8px">
+            <button class="btn btn-ghost" id="exportCsv">⬇️ 导出 CSV</button>
+            <button class="btn btn-ghost" id="genReport">📰 生成学习周报</button>
+          </div>
         </div>
         ${students.length === 0
           ? `<p style="color:var(--ink-soft)">还没有学生。请到「背诵打卡」页先添加学生名单。</p>`
@@ -1128,6 +1131,91 @@ function renderTeacher() {
     a.download = `班级背诵明细_${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     toast("已导出 CSV ✅");
+  });
+
+  /* 生成学习周报（精美 HTML 卡片，可打印导出 PDF） */
+  $("#genReport")?.addEventListener("click", () => {
+    if (!stuRows.length) return toast("没有学生数据，无法生成周报");
+    const sorted = [...stuRows].sort((a, b) => b.pct - a.pct);
+    const top3 = sorted.slice(0, 3);
+    const atRisk = sorted.filter(r => r.pct < 30);
+    const weekStart = new Date(Date.now() - 6 * 864e5).toISOString().slice(0, 10);
+    const weekEnd = new Date().toISOString().slice(0, 10);
+
+    /* 弹出周报卡片 */
+    const modal = document.createElement("div");
+    modal.className = "report-modal";
+    modal.innerHTML = `
+      <div class="report-card">
+        <div class="report-head">
+          <div>
+            <h2 style="margin:0;font-size:22px">📰 班级学习周报</h2>
+            <p style="margin:4px 0 0;color:#666;font-size:13px">${weekStart} ~ ${weekEnd}</p>
+          </div>
+          <div style="display:flex;gap:8px">
+            <button class="btn btn-ghost" id="reportPrint">🖨️ 打印 / 存 PDF</button>
+            <button class="btn btn-ghost" id="reportClose">✕ 关闭</button>
+          </div>
+        </div>
+
+        <div class="report-stats">
+          <div class="report-stat"><b>${students.length}</b><span>在册学生</span></div>
+          <div class="report-stat"><b>${avgPct}%</b><span>班级平均完成度</span></div>
+          <div class="report-stat"><b>${allDone}</b><span>累计背诵次数</span></div>
+          <div class="report-stat"><b>${atRisk.length}</b><span>需关注学生</span></div>
+        </div>
+
+        ${top3.length ? `
+        <div class="report-section">
+          <h3>🌟 本周活跃 Top 3</h3>
+          <ol>
+            ${top3.map((r, i) => `<li><b>${esc(r.name)}</b> — 背诵完成度 ${r.pct}%（${r.doneTotal}/${r.allTotal}）</li>`).join("")}
+          </ol>
+        </div>` : ""}
+
+        ${atRisk.length ? `
+        <div class="report-section" style="border-left:4px solid #e74c3c;padding-left:12px">
+          <h3>⚠️ 需关注（完成度 &lt;30%）</h3>
+          <p>${atRisk.map(r => esc(r.name)).join("、")} 的背诵完成度偏低，建议下周重点跟进。</p>
+        </div>` : `
+        <div class="report-section" style="border-left:4px solid #27ae60;padding-left:12px">
+          <h3>✅ 班级整体状态良好</h3>
+          <p>所有学生背诵完成度均不低于 30%，继续保持。</p>
+        </div>`}
+
+        <div class="report-section">
+          <h3>📋 全班级背诵明细</h3>
+          <table style="width:100%;border-collapse:collapse;font-size:13px">
+            <thead>
+              <tr style="background:#f5f7fa">
+                <th style="padding:6px;text-align:left">学生</th>
+                ${Object.keys(totalByLang).map(lg => `<th style="padding:6px">${LANGS.find(l => l.code === lg).name}</th>`).join("")}
+                <th style="padding:6px">完成度</th>
+                <th style="padding:6px">最近背诵</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${sorted.map(r => `<tr style="border-bottom:1px solid #eee">
+                <td style="padding:6px">${esc(r.name)}</td>
+                ${Object.keys(totalByLang).map(lg => `<td style="padding:6px;text-align:center">${r.perLang[lg]}/${totalByLang[lg]}</td>`).join("")}
+                <td style="padding:6px;text-align:center;font-weight:600">${r.pct}%</td>
+                <td style="padding:6px;text-align:center;font-size:12px">${r.lastDate}</td>
+              </tr>`).join("")}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="report-footer">
+          <p style="font-size:12px;color:#999;margin:0">由 LinguaSphere 多语种学习平台自动生成 · 数据来源于背诵打卡记录</p>
+        </div>
+      </div>`;
+
+    document.body.appendChild(modal);
+
+    /* 绑定事件 */
+    modal.querySelector("#reportClose").onclick = () => modal.remove();
+    modal.querySelector("#reportPrint").onclick = () => window.print();
+    modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
   });
 }
 
