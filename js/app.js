@@ -220,7 +220,7 @@ function renderNavUser() {
   const me = Store.current();
   const box = $("#navUser");
   if (!me) {
-    box.innerHTML = `<button class="btn" id="navToLogin">登录 / 注册</button>`;
+    box.innerHTML = `<button class="btn" id="navToLogin">${I18n.t("auth.login")} / ${I18n.t("auth.register")}</button>`;
     $("#navToLogin").onclick = () => Router.go("home");
     return;
   }
@@ -228,7 +228,7 @@ function renderNavUser() {
     <div style="display:flex;align-items:center;gap:10px">
       <div class="avatar" title="${esc(me.username)}">${esc(me.username[0].toUpperCase())}</div>
       <span style="font-size:14px">${esc(me.username)}</span>
-      <button class="btn-ghost btn" id="logoutBtn">退出</button>
+      <button class="btn-ghost btn" id="logoutBtn">${I18n.t("auth.logout")}</button>
     </div>`;
   $("#logoutBtn").onclick = () => {
     Store.session = null;
@@ -244,29 +244,29 @@ function renderAuth() {
   mainView.innerHTML = `
   <div class="auth-wrap">
     <div class="auth-card">
-      <h2>${authMode === "login" ? "欢迎回来 👋" : "创建账号 ✨"}</h2>
-      <p class="sub">${authMode === "login" ? "登录继续你的语言学习之旅" : "加入 LinguaSphere，开启多语种沉浸学习"}</p>
+      <h2>${authMode === "login" ? (I18n.current === "en" ? "Welcome back 👋" : I18n.current === "ja" ? "おかえりなさい 👋" : "欢迎回来 👋") : I18n.t("auth.registerTitle")}</h2>
+      <p class="sub">${authMode === "login" ? (I18n.current === "en" ? "Login to continue your language journey" : I18n.current === "ja" ? "ログインして学習を続けましょう" : "登录继续你的语言学习之旅") : (I18n.current === "en" ? "Join LinguaSphere, start immersive learning" : I18n.current === "ja" ? "LinguaSphereに参加して、没入型学習を始めましょう" : "加入 LinguaSphere，开启多语种沉浸学习")}</p>
       <div class="field">
-        <label>用户名</label>
-        <input id="auUser" placeholder="给自己起个名字" maxlength="20">
+        <label>${I18n.t("auth.username")}</label>
+        <input id="auUser" placeholder="${I18n.current === "en" ? "Pick a username" : I18n.current === "ja" ? "ユーザー名を入力" : "给自己起个名字"}" maxlength="20">
       </div>
       <div class="field">
-        <label>密码</label>
-        <input id="auPass" type="password" placeholder="至少 4 位">
+        <label>${I18n.t("auth.password")}</label>
+        <input id="auPass" type="password" placeholder="${I18n.current === "en" ? "At least 4 chars" : I18n.current === "ja" ? "4文字以上" : "至少 4 位"}">
       </div>
       ${authMode === "register" ? `
       <div class="field">
-        <label>首选语言</label>
+        <label>${I18n.t("auth.preferLang")}</label>
         <select id="auLang">
           ${LANGS.map(l => `<option value="${l.code}">${l.flag} ${l.name}</option>`).join("")}
         </select>
       </div>` : ""}
       <button class="btn btn-primary btn-lg" style="width:100%" id="auSubmit">
-        ${authMode === "login" ? "登 录" : "注册并开始学习"}
+        ${authMode === "login" ? I18n.t("auth.loginBtn") : I18n.t("auth.registerBtn")}
       </button>
       <p class="auth-switch">
-        ${authMode === "login" ? "还没有账号？" : "已有账号？"}
-        <a id="auSwitch">${authMode === "login" ? "立即注册" : "去登录"}</a>
+        ${authMode === "login" ? (I18n.current === "en" ? "No account yet? " : I18n.current === "ja" ? "アカウントがない方は " : "还没有账号？") : (I18n.current === "en" ? "Already have an account? " : I18n.current === "ja" ? "すでにアカウントをお持ちの方は " : "已有账号？")}
+        <a id="auSwitch">${authMode === "login" ? I18n.t("auth.register") : I18n.t("auth.login")}</a>
       </p>
     </div>
   </div>`;
@@ -350,47 +350,47 @@ function renderHome() {
 
   mainView.innerHTML = `
     <section class="hero">
-      <h1>你好，${esc(me.username)}！今天也要精进你的语言 🚀</h1>
-      <p>沉浸式多语种学习平台：分级课程 + 四大互动模块 + 进度追踪 + 个性化推荐。建议从 ${prefer.flag} ${prefer.name} 开始。</p>
+      <h1>${I18n.t("auth.welcome")}${esc(me.username)}${I18n.t("auth.welcomeSuffix")}</h1>
+      <p>${I18n.current === "en" ? "Immersive platform: graded courses + 4 interactive modules + progress tracking. Start with " : I18n.current === "ja" ? "没入型プラットフォーム：レベル別コース＋4つのモジュール。まずは " : "沉浸式多语种学习平台：分级课程 + 四大互动模块 + 进度追踪。建议从 "}${prefer.flag} ${prefer.name}${I18n.current === "zh" ? " 开始。" : ""}</p>
       <div class="hero-actions">
-        <button class="btn btn-lg" id="heroStart">开始今日学习</button>
-        <button class="btn btn-lg btn-ghost" id="heroPath">查看个性化路径</button>
-        <button class="btn btn-lg btn-ghost" id="heroGuide">📖 使用指南</button>
+        <button class="btn btn-lg" id="heroStart">${I18n.current === "en" ? "Start today" : I18n.current === "ja" ? "今日の学習を開始" : "开始今日学习"}</button>
+        <button class="btn btn-lg btn-ghost" id="heroPath">${I18n.current === "en" ? "View recommended path" : I18n.current === "ja" ? "おすすめパスを見る" : "查看个性化路径"}</button>
+        <button class="btn btn-lg btn-ghost" id="heroGuide">${I18n.t("home.guideBtn")}</button>
       </div>
     </section>
 
     <div class="quick-grid">
       <div class="quick-card" data-g="learn">
-        <div class="q-icon">🎴</div><h3>单词记忆</h3>
-        <p>翻转卡片，间隔重复巩固词汇</p>
+        <div class="q-icon">🎴</div><h3>${I18n.t("learn.words")}</h3>
+        <p>${I18n.current === "en" ? "Flip cards, spaced repetition" : I18n.current === "ja" ? "カードをめくって暗記" : "翻转卡片，间隔重复巩固词汇"}</p>
       </div>
       <div class="quick-card" data-g="learn">
-        <div class="q-icon">🧩</div><h3>语法练习</h3>
-        <p>选择+解析，攻克语法难点</p>
+        <div class="q-icon">🧩</div><h3>${I18n.t("learn.grammar")}</h3>
+        <p>${I18n.current === "en" ? "Quizzes with explanations" : I18n.current === "ja" ? "解説付き文法問題" : "选择+解析，攻克语法难点"}</p>
       </div>
       <div class="quick-card" data-g="learn">
-        <div class="q-icon">🎤</div><h3>口语跟读</h3>
-        <p>语音合成示范，开口模仿</p>
+        <div class="q-icon">🎤</div><h3>${I18n.t("learn.speak")}</h3>
+        <p>${I18n.current === "en" ? "Listen & imitate" : I18n.current === "ja" ? "音声を聞いて真似する" : "语音合成示范，开口模仿"}</p>
       </div>
       <div class="quick-card" data-g="learn">
-        <div class="q-icon">🎧</div><h3>听力训练</h3>
-        <p>听句选义，磨出耳朵</p>
+        <div class="q-icon">🎧</div><h3>${I18n.t("learn.listen")}</h3>
+        <p>${I18n.current === "en" ? "Listen & choose meaning" : I18n.current === "ja" ? "聞いて意味を選ぶ" : "听句选义，磨出耳朵"}</p>
       </div>
     </div>
 
     <section class="section">
-      <div class="section-head"><h2>你的概览</h2><small>实时数据</small></div>
+      <div class="section-head"><h2>${I18n.current === "en" ? "Your Overview" : I18n.current === "ja" ? "あなたの概要" : "你的概览"}</h2><small>${I18n.current === "en" ? "Live data" : I18n.current === "ja" ? "リアルタイム" : "实时数据"}</small></div>
       <div class="stat-grid">
-        <div class="stat-card"><div class="num">${s.wordsLearned.length}</div><div class="lbl">已学单词</div></div>
-        <div class="stat-card"><div class="num">${s.quizAnswered}</div><div class="lbl">语法题数</div></div>
-        <div class="stat-card"><div class="num">${s.speakDone}</div><div class="lbl">跟读次数</div></div>
-        <div class="stat-card"><div class="num">${s.listenDone}</div><div class="lbl">听力次数</div></div>
-        <div class="stat-card"><div class="num">${s.loginDays.length}</div><div class="lbl">坚持天数</div></div>
+        <div class="stat-card"><div class="num">${s.wordsLearned.length}</div><div class="lbl">${I18n.t("progress.wordsLearned")}</div></div>
+        <div class="stat-card"><div class="num">${s.quizAnswered}</div><div class="lbl">${I18n.current === "en" ? "Quiz count" : I18n.current === "ja" ? "問題数" : "语法题数"}</div></div>
+        <div class="stat-card"><div class="num">${s.speakDone}</div><div class="lbl">${I18n.t("progress.speakCount")}</div></div>
+        <div class="stat-card"><div class="num">${s.listenDone}</div><div class="lbl">${I18n.t("progress.listenCount")}</div></div>
+        <div class="stat-card"><div class="num">${s.loginDays.length}</div><div class="lbl">${I18n.current === "en" ? "Day streak" : I18n.current === "ja" ? "連続日数" : "坚持天数"}</div></div>
       </div>
     </section>
 
     <section class="section">
-      <div class="section-head"><h2>推荐学习路径</h2><small>基于你的掌握情况</small></div>
+      <div class="section-head"><h2>${I18n.t("home.recommend")}</h2><small>${I18n.current === "en" ? "Based on your level" : I18n.current === "ja" ? "習熟度に基づく" : "基于你的掌握情况"}</small></div>
       ${renderPathBox(me)}
     </section>
   `;
@@ -1466,8 +1466,20 @@ document.querySelectorAll(".nav-link, .nav-brand").forEach(el => {
   });
 });
 
+/* 绑定语言切换器（界面多语言） */
+(function initLangSwitch() {
+  const sel = document.getElementById("langSelect");
+  if (!sel) return;
+  sel.value = I18n.current;
+  sel.onchange = () => {
+    I18n.set(sel.value);
+    I18n.applyStatic();   // 静态导航文本立即更新（render 也会重渲动态部分）
+  };
+})();
+
 /* 若已登录则记录今日登录 */
 if (Store.current()) {
   Store.track("login");
 }
+I18n.applyStatic();   /* 首次加载：把导航等静态文案按当前语言渲染 */
 render();
