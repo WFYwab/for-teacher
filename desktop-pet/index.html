@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>🐱 桌面小猫 · Desktop Kitty</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- ===== 模拟桌面背景（让你在浏览器里也能看到桌宠效果） ===== -->
+<div class="desktop-scene" id="desktopScene">
+  <div class="desktop-wallpaper">
+    <div class="rain"></div>
+    <div class="glow glow-warm"></div>
+    <div class="glow glow-cool"></div>
+    <div class="wallpaper-text">
+      <span class="cal-title">黄历</span>
+      <span class="cal-date">冬月初四</span>
+      <span class="cal-sub">丙午年(马) · 庚子月 庚申日 周六</span>
+    </div>
+  </div>
+  <!-- 模拟桌面图标 -->
+  <div class="desktop-icons">
+    <div class="d-icon">📁</div>
+    <div class="d-icon">🗑️</div>
+    <div class="d-icon">🌐</div>
+    <div class="d-icon">🎵</div>
+  </div>
+  <!-- 模拟任务栏 -->
+  <div class="taskbar">
+    <div class="taskbar-item">⊞</div>
+    <div class="taskbar-item">🔍</div>
+    <div class="taskbar-item active">🐱 桌面小猫</div>
+    <div class="taskbar-right">
+      <span>17:04</span>
+      <span>2026/12/12</span>
+    </div>
+  </div>
+</div>
+
+<!-- ===== 控制面板 ===== -->
+<div class="control-panel" id="controlPanel">
+  <h3>🐱 桌面小猫控制台</h3>
+  <div class="ctrl-row">
+    <label>猫咪数量</label>
+    <select id="catCount">
+      <option value="1">1 只</option>
+      <option value="2" selected>2 只</option>
+      <option value="3">3 只</option>
+      <option value="4">4 只</option>
+    </select>
+  </div>
+  <div class="ctrl-row">
+    <label>猫咪品种</label>
+    <select id="catBreed">
+      <option value="tuxedo">🐈 黑白奶牛猫</option>
+      <option value="siamese">🐈‍⬛ 暹罗猫</option>
+      <option value="orange">🐱 橘猫</option>
+      <option value="british">😺 英短蓝猫</option>
+    </select>
+  </div>
+  <div class="ctrl-row">
+    <label>走动速度</label>
+    <input type="range" id="catSpeed" min="1" max="10" value="3">
+    <span id="speedLabel">3</span>
+  </div>
+  <div class="ctrl-row">
+    <label>行为模式</label>
+    <select id="behaviorMode">
+      <option value="wander" selected>自由漫步</option>
+      <option value="follow">跟随鼠标</option>
+      <option value="sleepy">慵懒模式</option>
+    </select>
+  </div>
+  <div class="ctrl-row">
+    <button class="btn" id="btnAddCat">➕ 添加一只猫</button>
+    <button class="btn" id="btnClear">🗑️ 收回所有猫</button>
+  </div>
+  <div class="ctrl-row tips">
+    <p>💡 拖拽猫咪可以移动它</p>
+    <p>💡 双击猫咪会摸摸头</p>
+    <p>💡 两只猫靠近会互动哦</p>
+  </div>
+</div>
+
+<!-- 猫咪容器（透明层） -->
+<div id="petLayer" class="pet-layer"></div>
+
+<script src="cat.js"></script>
+</body>
+</html>
