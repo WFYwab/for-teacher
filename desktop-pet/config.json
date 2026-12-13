@@ -1,0 +1,17 @@
+{
+  "x": 50,
+  "y": 700,
+  "breed": "cow",
+  "size": "medium",
+  "locked": false,
+  "paused": false,
+  "privacy": false,
+  "penetrate": false,
+  "show_label": true,
+  "show_desk": true,
+  "walk": false,
+  "top": true,
+  "opacity": 1.0,
+  "autostart": false,
+  "layout": 2
+}

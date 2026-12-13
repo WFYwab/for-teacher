@@ -5,3 +5,7 @@
 .DS_Store
 Thumbs.db
 node_modules/
+
+# 桌宠运行时生成的精灵帧（由 generate_sprites.py 重建）
+desktop-pet/assets/frames/
+desktop-pet/error.log

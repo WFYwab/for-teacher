@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>桌面小猫</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 100%; height: 100%;
+    overflow: hidden;
+    /* 关键：完全透明，透出真实桌面 */
+    background: transparent !important;
+  }
+  body { font-family: "Microsoft YaHei", sans-serif; }
+
+  /* 宠物层 */
+  #petLayer {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+  }
+
+  /* ===== 猫咪精灵（复用之前的样式，精简） ===== */
+  .cat {
+    position: absolute;
+    width: 120px; height: 120px;
+    pointer-events: auto;
+    cursor: grab;
+  }
+  .cat:active { cursor: grabbing; }
+  .cat.dragging { filter: brightness(1.2) drop-shadow(0 0 10px rgba(255,255,255,0.5)); }
+
+  .cat-body {
+    position: absolute;
+    bottom: 10px; left: 50%;
+    transform: translateX(-50%);
+    width: 70px; height: 55px;
+    border-radius: 40px 40px 35px 35px;
+  }
+  .cat-head {
+    position: absolute;
+    top: 10px; left: 50%;
+    transform: translateX(-50%);
+    width: 45px; height: 40px;
+    border-radius: 50% 50% 45% 45%;
+  }
+  .cat-ear {
+    position: absolute;
+    top: 2px;
+    width: 0; height: 0;
+    border-left: 8px solid transparent;
+    border-right: 8px solid transparent;
+    border-bottom: 14px solid;
+  }
+  .cat-ear.left  { left: calc(50% - 18px); }
+  .cat-ear.right { right: calc(50% - 18px); }
+  .cat-eye {
+    position: absolute;
+    top: 16px;
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: #fff;
+    overflow: hidden;
+  }
+  .cat-eye::after {
+    content: '';
+    position: absolute;
+    top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    width: 4px; height: 4px;
+    border-radius: 50%;
+    background: #222;
+  }
+  .cat-eye.left  { left: 10px; }
+  .cat-eye.right { right: 10px; }
+  .cat.blink .cat-eye { height: 2px; transition: height 0.1s; }
+  .cat-nose {
+    position: absolute;
+    top: 26px; left: 50%;
+    transform: translateX(-50%);
+    width: 5px; height: 4px;
+    background: #ff9999;
+    border-radius: 50%;
+  }
+  .cat-mouth {
+    position: absolute;
+    top: 30px; left: 50%;
+    transform: translateX(-50%);
+    width: 12px; height: 5px;
+    border-bottom: 2px solid rgba(0,0,0,0.3);
+    border-radius: 0 0 50% 50%;
+  }
+  .cat-tail {
+    position: absolute;
+    bottom: 20px; right: 15px;
+    width: 8px; height: 30px;
+    border-radius: 5px;
+    transform-origin: bottom center;
+    animation: tailWag 2s ease-in-out infinite;
+  }
+  @keyframes tailWag {
+    0%, 100% { transform: rotate(-10deg); }
+    50%      { transform: rotate(20deg); }
+  }
+  .cat-leg {
+    position: absolute;
+    bottom: 5px;
+    width: 10px; height: 15px;
+    border-radius: 5px;
+  }
+  .cat-leg.l1 { left: 15px; }
+  .cat-leg.l2 { left: 30px; }
+  .cat-leg.l3 { right: 30px; }
+  .cat-leg.l4 { right: 15px; }
+  .cat.walking .cat-leg.l1,
+  .cat.walking .cat-leg.l3 { animation: legStep1 0.3s ease-in-out infinite; }
+  .cat.walking .cat-leg.l2,
+  .cat.walking .cat-leg.l4 { animation: legStep2 0.3s ease-in-out infinite; }
+  @keyframes legStep1 { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-4px)} }
+  @keyframes legStep2 { 0%,100%{transform:translateY(-4px)} 50%{transform:translateY(0)} }
+  .cat.idle .cat-leg, .cat.sleeping .cat-leg { animation: none; }
+  .cat.sleeping .cat-eye { height: 2px; }
+  .cat.sleeping .cat-tail { animation: none; opacity: 0.5; }
+  .cat.sleeping .cat-body { animation: breathe 3s ease-in-out infinite; }
+  @keyframes breathe {
+    0%,100% { transform: translateX(-50%) scaleY(1); }
+    50%     { transform: translateX(-50%) scaleY(1.05); }
+  }
+
+  /* 品种配色 */
+  .cat.tuxedo .cat-body, .cat.tuxedo .cat-head, .cat.tuxedo .cat-leg, .cat.tuxedo .cat-tail { background: #2a2a2a; }
+  .cat.tuxedo .cat-ear { border-bottom-color: #2a2a2a; }
+  .cat.tuxedo .cat-body::after {
+    content:''; position:absolute; bottom:0; left:50%; transform:translateX(-50%);
+    width:40px; height:30px; background:#fff; border-radius:0 0 20px 20px;
+  }
+  .cat.siamese .cat-body, .cat.siamese .cat-head { background: #e8e0d0; }
+  .cat.siamese .cat-ear { border-bottom-color: #3a3028; }
+  .cat.siamese .cat-leg, .cat.siamese .cat-tail { background: #3a3028; }
+  .cat.siamese .cat-head::after {
+    content:''; position:absolute; top:10px; left:50%; transform:translateX(-50%);
+    width:30px; height:20px; background:#3a3028; border-radius:50%;
+  }
+  .cat.orange .cat-body, .cat.orange .cat-head, .cat.orange .cat-leg, .cat.orange .cat-tail { background: #f5a623; }
+  .cat.orange .cat-ear { border-bottom-color: #f5a623; }
+  .cat.british .cat-body, .cat.british .cat-head, .cat.british .cat-leg, .cat.british .cat-tail { background: #8a9bb0; }
+  .cat.british .cat-ear { border-bottom-color: #8a9bb0; }
+
+  /* 气泡 */
+  .cat-bubble {
+    position: absolute;
+    bottom: 110%; left: 50%;
+    transform: translateX(-50%);
+    background: #fff; color: #333;
+    padding: 6px 12px; border-radius: 12px;
+    font-size: 12px; white-space: nowrap;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+    opacity: 0; transition: opacity 0.3s;
+    pointer-events: none;
+  }
+  .cat-bubble::after {
+    content:''; position:absolute; top:100%; left:50%; transform:translateX(-50%);
+    border:6px solid transparent; border-top-color:#fff;
+  }
+  .cat-bubble.show { opacity: 1; }
+
+  /* 右键菜单提示（隐藏在角落） */
+  .hint {
+    position: fixed; bottom: 10px; right: 10px;
+    background: rgba(0,0,0,0.6); color: #fff;
+    padding: 6px 12px; border-radius: 8px;
+    font-size: 12px; z-index: 999;
+    pointer-events: auto; cursor: pointer;
+  }
+</style>
+</head>
+<body>
+  <div id="petLayer"></div>
+  <div class="hint" id="closeHint" title="右键退出">🐱 双击关闭</div>
+<script>
+(function () {
+  const CONFIG = { catSize: 120, walkSpeed: 1.5, stateChangeChance: 0.005, bubbleDuration: 2500, blinkInterval: 3000 };
+  const STATE = { IDLE:'idle', WALK:'walking', SLEEP:'sleeping', PLAY:'playing', DRAGGING:'dragging' };
+  const MESSAGES = {
+    idle: ['喵~','好无聊...','在看我吗？','今天天气不错',''],
+    walk: ['溜达溜达~','走走走','去那边看看',''],
+    sleep: ['Zzz...','好困...',''],
+    play: ['哈哈！','再玩一次！','好开心~',''],
+    petted: ['呼噜呼噜~','好舒服~','喵呜~','再摸摸嘛~'],
+    meet: ['嗨！','你好呀！','一起玩吗？',''],
+  };
+
+  class DesktopCat {
+    constructor(breed) {
+      this.breed = breed;
+      this.x = Math.random() * (window.innerWidth - CONFIG.catSize);
+      this.y = window.innerHeight - 200 - Math.random() * 300;
+      this.vx = 0; this.vy = 0;
+      this.state = STATE.IDLE;
+      this.facing = Math.random() > 0.5 ? 1 : -1;
+      this.blinkTimer = 0;
+      this.bubbleTimer = null;
+      this.dragging = false;
+      this.dragOffsetX = 0; this.dragOffsetY = 0;
+      this.createElement();
+      this.bindEvents();
+      this.setState(STATE.IDLE);
+    }
+    createElement() {
+      this.el = document.createElement('div');
+      this.el.className = `cat ${this.breed}`;
+      this.el.style.left = this.x + 'px';
+      this.el.style.top = this.y + 'px';
+      this.el.innerHTML = `
+        <div class="cat-bubble"></div>
+        <div class="cat-ear left"></div>
+        <div class="cat-ear right"></div>
+        <div class="cat-head">
+          <div class="cat-eye left"></div>
+          <div class="cat-eye right"></div>
+          <div class="cat-nose"></div>
+          <div class="cat-mouth"></div>
+        </div>
+        <div class="cat-body">
+          <div class="cat-leg l1"></div><div class="cat-leg l2"></div>
+          <div class="cat-leg l3"></div><div class="cat-leg l4"></div>
+        </div>
+        <div class="cat-tail"></div>`;
+      document.getElementById('petLayer').appendChild(this.el);
+      this.bubbleEl = this.el.querySelector('.cat-bubble');
+    }
+    bindEvents() {
+      this.el.addEventListener('mousedown', (e) => this.onDragStart(e));
+      window.addEventListener('mousemove', (e) => this.onDragMove(e));
+      window.addEventListener('mouseup', () => this.onDragEnd());
+      this.el.addEventListener('dblclick', () => this.onPet());
+    }
+    onDragStart(e) {
+      this.dragging = true;
+      this.el.classList.add('dragging');
+      this.setState(STATE.DRAGGING);
+      const rect = this.el.getBoundingClientRect();
+      this.dragOffsetX = e.clientX - rect.left;
+      this.dragOffsetY = e.clientY - rect.top;
+      e.preventDefault();
+    }
+    onDragMove(e) {
+      if (!this.dragging) return;
+      this.x = e.clientX - this.dragOffsetX;
+      this.y = e.clientY - this.dragOffsetY;
+      this.x = Math.max(0, Math.min(window.innerWidth - CONFIG.catSize, this.x));
+      this.y = Math.max(0, Math.min(window.innerHeight - CONFIG.catSize, this.y));
+      this.el.style.left = this.x + 'px';
+      this.el.style.top = this.y + 'px';
+      e.preventDefault();
+    }
+    onDragEnd() {
+      if (!this.dragging) return;
+      this.dragging = false;
+      this.el.classList.remove('dragging');
+      this.say('喵~');
+      this.setState(STATE.IDLE);
+    }
+    onPet() {
+      this.setState(STATE.PLAY);
+      this.say(this.randomMsg('petted'));
+      setTimeout(() => { if (!this.dragging) this.setState(STATE.IDLE); }, 1500);
+    }
+    randomMsg(c) {
+      const arr = (MESSAGES[c] || ['']).filter(m => m);
+      return arr.length ? arr[Math.floor(Math.random()*arr.length)] : '';
+    }
+    say(text) {
+      if (!text) return;
+      this.bubbleEl.textContent = text;
+      this.bubbleEl.classList.add('show');
+      clearTimeout(this.bubbleTimer);
+      this.bubbleTimer = setTimeout(() => this.bubbleEl.classList.remove('show'), CONFIG.bubbleDuration);
+    }
+    setState(s) {
+      Object.values(STATE).forEach(v => this.el.classList.remove(v));
+      this.state = s;
+      this.el.classList.add(s);
+      if (s === STATE.WALK) {
+        this.facing = Math.random() > 0.5 ? 1 : -1;
+        this.vx = this.facing * CONFIG.walkSpeed * (0.5 + Math.random());
+        this.el.style.transform = `scaleX(${this.facing})`;
+        this.say(this.randomMsg('walk'));
+      } else if (s === STATE.IDLE) {
+        this.vx = 0; if (Math.random() > 0.5) this.say(this.randomMsg('idle'));
+      } else if (s === STATE.SLEEP) {
+        this.vx = 0; this.say(this.randomMsg('sleep'));
+      } else if (s === STATE.PLAY) {
+        this.vx = 0;
+      }
+    }
+    update() {
+      if (this.dragging) return;
+      if (Math.random() < CONFIG.stateChangeChance && this.state !== STATE.DRAGGING) {
+        const states = [STATE.IDLE, STATE.WALK, STATE.SLEEP, STATE.IDLE, STATE.IDLE];
+        this.setState(states[Math.floor(Math.random()*states.length)]);
+      }
+      if (this.state === STATE.WALK) {
+        this.x += this.vx;
+        if (this.x <= 0 || this.x >= window.innerWidth - CONFIG.catSize) {
+          this.facing *= -1; this.vx *= -1;
+          this.el.style.transform = `scaleX(${this.facing})`;
+        }
+        this.el.style.left = this.x + 'px';
+      }
+      this.blinkTimer++;
+      if (this.blinkTimer > CONFIG.blinkInterval / (1000/30)) {
+        this.el.classList.add('blink');
+        setTimeout(() => this.el.classList.remove('blink'), 150);
+        this.blinkTimer = 0;
+      }
+    }
+    meet(other) {
+      const dx = other.x - this.x, dy = other.y - this.y;
+      if (Math.sqrt(dx*dx+dy*dy) < 80 && Math.random() < 0.01) {
+        this.say(this.randomMsg('meet')); other.say(other.randomMsg('meet'));
+      }
+    }
+  }
+
+  // 创建两只猫
+  const cats = [new DesktopCat('tuxedo'), new DesktopCat('siamese')];
+  function loop() {
+    cats.forEach(c => c.update());
+    for (let i = 0; i < cats.length; i++)
+      for (let j = i+1; j < cats.length; j++)
+        cats[i].meet(cats[j]);
+    requestAnimationFrame(loop);
+  }
+  loop();
+
+  // 双击提示区域关闭窗口
+  document.getElementById('closeHint').addEventListener('dblclick', () => {
+    if (window.pywebview) window.pywebview.destroy();
+  });
+})();
+</script>
+</body>
+</html>
