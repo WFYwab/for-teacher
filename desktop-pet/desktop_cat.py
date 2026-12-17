@@ -56,7 +56,7 @@ MODIFIERS = {0x10, 0x11, 0x12, 0x5B, 0x5C, 0x5D, 0x91, 0xA0, 0xA1, 0xA2, 0xA3, 0
 PAW_X = {"L": (-0.30, -0.23), "R": (0.00, 0.02)}   # 抬起、放下时，爪尖在动作图里的横向位置（占图片宽度的比例，0 是图片中心）
 PAW_UP = 0.09                        # 爪子至少抬起这么长时间（秒），按得很快也能看清
 PAW_LAND = 0.22                      # 按下后爪子在这个键上停这么长时间（秒），然后小猫滑回中间
-FIGHT_ENTER, FIGHT_CLASH, FIGHT_LEAVE = 0.5, 1.2, 0.7   # 换猫时：新猫走进来 / 两猫顶牛 / 旧猫退场，各用多少秒
+FIGHT_ENTER, FIGHT_CLASH, FIGHT_LEAVE = 0.6, 0.8, 0.8   # 换猫时：新猫走进来 / 温柔碰头 / 旧猫退场，各用多少秒
 
 KEY_NAMES = {
     1: "左键", 2: "右键", 4: "中键", 5: "侧键", 6: "侧键", 8: "退格", 9: "Tab", 12: "小键盘5",
@@ -286,6 +286,12 @@ class InputMonitor:
         try:
             if ncode == self.HC_ACTION:
                 vk = ctypes.cast(lparam, ctypes.POINTER(wintypes.DWORD))[0]
+                # DEBUG 钩子回调
+                try:
+                    with open(os.path.join(APP_DIR, "debug_paw.log"), "a", encoding="utf-8") as f:
+                        f.write(f"HOOK vk=0x{vk:X} wparam=0x{wparam:X}\n")
+                except Exception:
+                    pass
                 if wparam in (self.WM_KEYDOWN, self.WM_SYSKEYDOWN):
                     self._press(vk)
                 elif wparam in (self.WM_KEYUP, self.WM_SYSKEYUP):
@@ -482,6 +488,18 @@ class DesktopCat:
         self.canvas.pack()
         self.img_item = self.canvas.create_image(
             self.cat_cx, self.bubble_h + self.frame_h // 2, anchor="center")
+        # 独立的爪子图层：用真实的猫爪精灵图，敲键盘时伸到按键正中心
+        self.paw_r = max(5, int(round(self.frame_h * 0.10)))
+        # 加载对应尺寸的猫爪图
+        def _load_paw(side):
+            sz = self.cfg["size"]
+            p = os.path.join(APP_DIR, "assets", "cats", f"paw_{side}_{sz}_{self.scale_tag}.png")
+            if not os.path.exists(p):
+                p = os.path.join(APP_DIR, "assets", "cats", f"paw_{side}.png")
+            return tk.PhotoImage(file=p) if os.path.exists(p) else None
+        self.paw_photo = _load_paw("left")
+        self.paw_photo_right = _load_paw("right")
+        self.paw_overlay = self.canvas.create_image(-100, -100, image=self.paw_photo, state="hidden")
         self.draw_desk()
 
         # 状态
@@ -502,9 +520,11 @@ class DesktopCat:
         self.cat_dx = 0.0                                # 小猫此刻横向滑开的距离
         self.cat_dx_target = 0.0                         # 小猫要滑到哪
         self.paw_cell = None                             # 小猫要去敲的键（第几行，第几份）
+        self.paw_target = "key"                          # 爪子目标："key" 键盘 / "mouse" 鼠标
         self.paw_until = 0.0                             # 到这个时间为止爪子抬着
         self.paw_land_until = 0.0                        # 到这个时间为止爪子停在那个键上
         self.paw_side = "L"
+        self.paw_cur = None                              # 爪子当前渲染坐标 (x, y)，用于平滑滑动
         self.fight = None                                # 正在进行的换猫争斗（没有时是 None）
         self.margin_clear = False                        # 鼠标是否正停在透明空白上（停在空白上时鼠标能点穿）
         self.petting_until = 0.0
@@ -598,12 +618,13 @@ class DesktopCat:
         self.key_hl = None
         if not self.cfg.get("show_desk", True):
             return
-        body, edge = "#3A3A46", "#1B1B22"
-        key_fill, key_dark, accent = "#E9E9F0", "#8A8A98", "#F3C96B"
+        body, edge = "#C8C9CC", "#8A8B90"
+        key_fill, key_dark, accent = "#FFFFFF", "#D8D9DD", "#F5D56B"
         kb_top = self.win_h - self.kb_h
         pad = max(1, int(round(2 * self.zoom)))
         kl = self.kb_left
 
+        # 银色铝机身底
         self.round_rect(kl, kb_top, kl + self.kb_w, self.win_h, 4, edge, "desk")
         self.round_rect(kl + 1, kb_top + 1, kl + self.kb_w - 1, self.win_h - 1, 3, body, "desk")
 
@@ -642,17 +663,18 @@ class DesktopCat:
                                          width=max(1, int(round(self.zoom))), tags="keyhl",
                                          state="hidden")
 
-        # 鼠标
+        # 鼠标：白色妙控鼠标，光滑椭圆无分割线
         mw = self.mouse_w
         mx0 = self.kb_left + self.kb_w + self.gap + (self.zone_w - mw) // 2
         my1 = self.win_h
         my0 = my1 - self.mouse_h
         c.create_oval(mx0, my0, mx0 + mw, my1, fill=edge, outline=edge, tags="desk")
         c.create_oval(mx0 + 1, my0 + 1, mx0 + mw - 1, my1 - 1,
-                      fill="#F4F4F8", outline="#F4F4F8", tags="desk")
+                      fill="#FFFFFF", outline="#E4E5E8", width=1, tags="desk")
+        # 小滚轮点
         mx = mx0 + mw / 2
-        c.create_line(mx, my0 + 1, mx, my0 + self.mouse_h * 0.42,
-                      fill=key_dark, width=1, tags="desk")
+        c.create_oval(mx - 1, my0 + self.mouse_h * 0.18, mx + 1, my0 + self.mouse_h * 0.30,
+                      fill="#C8C9CC", outline="#C8C9CC", tags="desk")
 
     def ground_y(self):
         return self.bottom - self.win_h
@@ -1010,28 +1032,29 @@ class DesktopCat:
         self.floats = []
 
     def spawn_float(self, text):
-        """按下一个键，就在小猫爪子旁生成一个往上飘的按键提示"""
+        """按下一个键，就在小猫头顶冒出一个柔和的云状气泡，往上飘"""
         c = self.canvas
         z = self.zoom
-        f = tkfont.Font(family="Microsoft YaHei UI", size=10, weight="bold")
-        size = 10
-        lw = f.measure(text) + int(14 * z)
+        f = tkfont.Font(family="Microsoft YaHei UI", size=9, weight="normal")
+        size = 9
+        lw = f.measure(text) + int(22 * z)
         while lw > self.win_w - int(4 * z) and size > 6:      # 文字太长时缩小字号
             size -= 1
-            f = tkfont.Font(family="Microsoft YaHei UI", size=size, weight="bold")
-            lw = f.measure(text) + int(14 * z)
+            f = tkfont.Font(family="Microsoft YaHei UI", size=size, weight="normal")
+            lw = f.measure(text) + int(22 * z)
         lh = int(22 * z)
-        # 从鼠标上方出发往上飘（不挡住小猫的脸），连着打字时左右错开，免得叠在一起
+        # 从猫头顶冒出来（不挡脸），连着打字时左右错开
         self.float_id += 1
         tag = "kf%d" % self.float_id
         tags = (tag, "keylabel")                        # 两个名字：kf编号 用于单独操作，keylabel 用于整体清除
-        mouse_cx = self.kb_left + self.kb_w + self.gap + self.zone_w / 2
-        x0 = mouse_cx - lw / 2 + (self.float_id % 3 - 1) * int(8 * z)
+        x0 = self.cat_cx - lw / 2 + (self.float_id % 3 - 1) * int(6 * z)
         x0 = min(max(x0, int(2 * z)), self.win_w - lw - int(2 * z))
-        y0 = self.win_h - self.mouse_h - lh + int(6 * z)
-        rise = min(int(FLOAT_RISE * z), y0 - int(2 * z))
-        self.round_rect(x0, y0, x0 + lw, y0 + lh, int(6 * z), "#2B2B33", tags)
-        c.create_text(x0 + lw / 2, y0 + lh / 2, text=text, font=f, fill="#FFFFFF", tags=tags)
+        # 猫头顶往上一点
+        y0 = self.bubble_h - lh - int(2 * z)
+        rise = min(int(FLOAT_RISE * z), max(int(20 * z), y0 - int(2 * z)))
+        # 柔和云状气泡：极浅粉底 + 全圆角胶囊形 + 淡粉字
+        self.round_rect(x0, y0, x0 + lw, y0 + lh, lh / 2, "#FFF6F9", tags)
+        c.create_text(x0 + lw / 2, y0 + lh / 2, text=text, font=f, fill="#C98BA0", tags=tags)
         self.floats.append({"tag": tag, "x0": x0, "y0": y0, "rise": rise, "h": lh,
                            "cx": x0, "cy": y0, "t0": time.time(), "push": 0.0,
                            "ph": random.uniform(0, 6.28), "lvl": -1, "ink": None})
@@ -1135,6 +1158,14 @@ class DesktopCat:
 
     def process_presses(self, now):
         """每按下一个新键，就飘出一个按键提示，并让小猫去敲这个键"""
+        # DEBUG 心跳
+        try:
+            if not hasattr(self, "_last_heartbeat") or now - self._last_heartbeat > 2.0:
+                self._last_heartbeat = now
+                with open(os.path.join(APP_DIR, "debug_paw.log"), "a", encoding="utf-8") as f:
+                    f.write(f"HEARTBEAT visible={self.visible} paused={self.cfg['paused']} monitor_active={self.monitor.active} key_rows={len(self.key_rows)} paw_cell={self.paw_cell}\n")
+        except Exception:
+            pass
         if self.visible and not self.cfg["paused"] and not self.dragging:
             if self.monitor.active:
                 new_vks = self.monitor.take_presses()
@@ -1145,10 +1176,21 @@ class DesktopCat:
             show = self.cfg["show_label"] and not self.cfg["privacy"]
             for v in new_vks:
                 if v in MOUSE_FRAMES:
-                    self.paw_cell = None                  # 点鼠标时不敲键盘
+                    # 点鼠标时：爪子伸到鼠标上（视频里猫爪直接搭在鼠标上）
+                    self.paw_cell = None
+                    self.paw_target = "mouse"
+                    self.paw_until = now + PAW_UP
+                    self.paw_land_until = now + PAW_LAND
                     cell = None
                 else:
                     cell = self.key_cell(v) if not self.cfg["privacy"] else None
+                    self.paw_target = "key"
+                # DEBUG
+                try:
+                    with open(os.path.join(APP_DIR, "debug_paw.log"), "a", encoding="utf-8") as f:
+                        f.write(f"vk=0x{v:X} key={key_name(v)} cell={cell} key_rows_len={len(self.key_rows)}\n")
+                except Exception:
+                    pass
                 if cell is not None:
                     # 爪子抬起，小猫滑到这个键的上方；落下后在这个键上停一会儿
                     self.paw_cell = cell
@@ -1204,43 +1246,77 @@ class DesktopCat:
         # 小猫横向滑动：抬起的那只爪子对准被按下的键；松开后爪子落在这个键上，再滑回中间
         slide = 0.0
         paw_raised = False
-        if self.paw_cell is not None and not self.dragging:
+        paw_active = (self.paw_cell is not None or self.paw_target == "mouse") and not self.dragging
+        if paw_active:
             if self.monitor.active:
                 held_key = any(v not in MODIFIERS for v in self.monitor.held)
             else:
                 held_key = vk is not None and vk not in MODIFIERS
             if now >= self.paw_land_until and not held_key:
                 self.paw_cell = None
+                self.paw_target = "key"
             else:
-                rect = self.key_rect(self.paw_cell[0], self.paw_cell[1])
-                if rect is None:
-                    self.paw_cell = None
-                else:
-                    paw_raised = held_key or now < self.paw_until
-                    self.paw_side = "L" if (rect[0] + rect[2]) / 2 < self.cat_cx else "R"
-                    paw_x = PAW_X[self.paw_side][0 if paw_raised else 1] * self.frame_w
-                    slide = (rect[0] + rect[2]) / 2 - self.cat_cx - paw_x
-                    slide = min(max(slide, -self.max_shift), self.max_shift)
+                # 确定爪子目标位置：按键中心 或 鼠标中心
+                if self.paw_cell is not None:
+                    rect = self.key_rect(self.paw_cell[0], self.paw_cell[1])
+                    if rect is None:
+                        self.paw_cell = None
+                        self.paw_target = "key"
+                        paw_active = False
+                    else:
+                        cx_key = (rect[0] + rect[2]) / 2
+                        cy_key = (rect[1] + rect[3]) / 2
+                        paw_raised = held_key or now < self.paw_until
+                        self.paw_side = "L" if cx_key < self.cat_cx else "R"
+                        if self.key_hl is not None:
+                            self.canvas.coords(self.key_hl, *rect)
+                            self.canvas.itemconfigure(self.key_hl, state="normal")
+                elif self.paw_target == "mouse":
+                    # 鼠标中心（视频里猫爪直接搭在鼠标上）
+                    mw = self.mouse_w
+                    mx0 = self.kb_left + self.kb_w + self.gap + (self.zone_w - mw) // 2
+                    my0 = self.win_h - self.mouse_h
+                    cx_key = mx0 + mw / 2
+                    cy_key = my0 + self.mouse_h * 0.4
+                    paw_raised = now < self.paw_until
+                    self.paw_side = "R"                     # 鼠标在右边，用右爪
                     if self.key_hl is not None:
-                        self.canvas.coords(self.key_hl, *rect)
-                        self.canvas.itemconfigure(self.key_hl, state="normal")
-        if self.paw_cell is None and self.key_hl is not None:
+                        self.canvas.itemconfigure(self.key_hl, state="hidden")
+
+                if paw_active:
+                    # 猫身前的起点（键盘上方、猫身前）
+                    home_x = self.cat_cx
+                    home_y = self.bubble_h + self.frame_h * 0.55
+                    if self.paw_cur is None:
+                        self.paw_cur = (home_x, home_y)
+                    # 插值靠近目标
+                    k = 1 - math.exp(-dt / 0.06)
+                    px = self.paw_cur[0] + (cx_key - self.paw_cur[0]) * k
+                    py = self.paw_cur[1] + (cy_key - self.paw_cur[1]) * k
+                    # 敲下时爪子略下压
+                    if paw_raised:
+                        py += self.paw_r * 0.3
+                    self.paw_cur = (px, py)
+                    # 切换左右爪图
+                    paw_img = self.paw_photo if self.paw_side == "L" else (self.paw_photo_right or self.paw_photo)
+                    self.canvas.itemconfigure(self.paw_overlay, image=paw_img)
+                    self.canvas.coords(self.paw_overlay, px, py)
+                    self.canvas.itemconfigure(self.paw_overlay, state="normal")
+        if self.paw_cell is None and self.paw_target != "mouse" and self.key_hl is not None:
             self.canvas.itemconfigure(self.key_hl, state="hidden")
+        if not paw_active:
+            self.paw_cur = None
+            self.canvas.itemconfigure(self.paw_overlay, state="hidden")
 
         key = None
         if self.has_typing and not (self.mode == "walk" and vk is None):
-            # 正面蹲在键盘后面：敲键盘时爪子明显抬起
+            # 身体永远固定用 type_0 坐姿图，只靠独立爪子图层表现抬爪，避免换图看起来像换品种
             if self.dragging:
-                idx = 3                               # 被拎起来：双爪抬起
-                slide = 0.0
-            elif vk in MOUSE_FRAMES:
-                idx = MOUSE_FRAMES[vk]                # 左键 / 右键 / 中键
-            elif paw_raised or (vk is not None and vk not in MODIFIERS):
-                idx = 1 if self.paw_side == "L" else 2   # 抬起离按键近的那只爪子去敲
+                idx = 3                               # 被拎起来：双爪抬起（临时换图）
             elif time.time() < self.petting_until:
-                idx = 3                               # 被摸：双爪抬起
+                idx = 3                               # 被摸：双爪抬起（临时换图）
             else:
-                idx = 0                               # 双爪放在键盘上
+                idx = 0                               # 默认：固定坐姿，身体不动
             key = ("type", idx)
         elif vk is not None:
             # 没有正面动作图时，用侧面姿势凑合
@@ -1285,8 +1361,10 @@ class DesktopCat:
             self.cat_dx = slide
         self.cat_dx_target = slide
         if key is not None and key[0] == "type":
+            # 呼吸起伏：垂直方向轻微上下浮动（不左右动）
+            breath = math.sin(now * 2.2) * self.scale * 1.6
             self.canvas.coords(self.img_item, self.cat_cx + self.cat_dx,
-                              self.bubble_h + self.frame_h // 2)
+                              self.bubble_h + self.frame_h // 2 + breath)
         self.update_margin_hit()
 
     # ----- 换猫：两只猫顶牛争位置 -----
@@ -1314,17 +1392,17 @@ class DesktopCat:
         f["img2"] = c.create_image(self.win_w + new_img.width() / 2, ground - new_img.height() / 2,
                                    anchor="center", image=new_img, tags="fighter")
         c.tag_lower(f["img2"], "desk")                    # 键盘照样挡在新猫的脚前面
-        # 烟尘：一团白色小圆，交手时在两个脑袋之间闪动
-        for _ in range(7):
-            r = max(2, int(round(random.uniform(3, 6) * z)))
-            x = self.cat_cx + random.uniform(-14, 14) * z
-            y = head_y + random.uniform(-10, 8) * z
-            o = c.create_oval(x - r, y - r, x + r, y + r, fill="#FFFFFF", outline="#C8C8D0",
+        # 温柔碰头：只用淡淡的粉色小爱心代替烟尘和"!!"
+        for _ in range(4):
+            r = max(2, int(round(random.uniform(2.5, 4) * z)))
+            x = self.cat_cx + random.uniform(-16, 16) * z
+            y = head_y - 4 * z + random.uniform(-6, 4) * z
+            o = c.create_oval(x - r, y - r, x + r, y + r, fill="#FFC0CB", outline="#FFC0CB",
                               tags="dust", state="hidden")
             f["dust"].append((o, x, y))
-        f["mark"] = c.create_text(self.cat_cx, head_y - 16 * z, text="!!", fill="#FF4D4D",
+        f["mark"] = c.create_text(self.cat_cx, head_y - 16 * z, text="♡", fill="#FF9BB0",
                                   font=tkfont.Font(family="Microsoft YaHei UI",
-                                                   size=max(8, int(10 * z)), weight="bold"),
+                                                   size=max(8, int(10 * z))),
                                   state="hidden")
         self.fight = f
 
@@ -1348,12 +1426,12 @@ class DesktopCat:
             p = 1 - (1 - t / FIGHT_ENTER) ** 2
             x_old, x_new = base_old, self.win_w + new_w / 2 + (base_new - self.win_w - new_w / 2) * p
             img_old, img_new = ("idle", "right"), (walk, "left")
-        elif t < FIGHT_ENTER + FIGHT_CLASH:                     # 头顶头，来回较劲
+        elif t < FIGHT_ENTER + FIGHT_CLASH:                     # 温柔碰头，轻轻靠近
             tt = t - FIGHT_ENTER
-            push = 5 * z * math.sin(tt * 22)
-            gap = 3 * z * abs(math.sin(tt * 11))
+            push = 2 * z * math.sin(tt * 10)                    # 缓慢小幅度摇摆
+            gap = 1.5 * z * abs(math.sin(tt * 5))               # 只轻轻靠近一点
             x_old, x_new = base_old + push + gap, base_new + push - gap
-            img_old, img_new = (walk, "right"), (walk, "left")
+            img_old, img_new = ("idle", "right"), ("idle", "left")
             smoke = True
         elif t < FIGHT_ENTER + FIGHT_CLASH + FIGHT_LEAVE:      # 旧猫转身往左退出画面，新猫走到键盘前
             p = (t - FIGHT_ENTER - FIGHT_CLASH) / FIGHT_LEAVE
@@ -1364,7 +1442,7 @@ class DesktopCat:
         else:
             self.end_fight()
             return
-        bob = 1.5 * z * math.sin(t * 22)                       # 较劲时两只猫一上一下地晃
+        bob = 0.8 * z * math.sin(t * 8)                        # 碰头时轻轻呼吸式起伏
         c.itemconfigure(self.img_item, image=f["old"][img_old])
         c.coords(self.img_item, x_old, ground - old_h / 2 + (bob if smoke else 0))
         c.itemconfigure(f["img2"], image=self.images[img_new])

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-按录屏视频里的动漫风格重绘桌宠精灵图。
-特点：大圆动漫眼、白爪、长卷尾巴、尖三角耳、圆润身体。
+Q版桌宠精灵图生成
+特征：大头小身、圆滚滚、超大动漫眼、短胖腿、软萌尾巴
 """
 import os
 import math
@@ -10,10 +10,10 @@ from PIL import Image, ImageDraw
 HERE = os.path.dirname(os.path.abspath(__file__))
 FRAMES = os.path.join(HERE, "assets", "frames")
 
-# 各品种配色（参考视频）
+# 各品种配色
 BREEDS = {
     "cow":     {"body": (35, 35, 40),    "belly": (245, 245, 245), "paw": (245, 245, 245), "ear": (35, 35, 40),  "eye": (120, 180, 80),  "nose": (255, 150, 150)},
-    "black":   {"body": (25, 25, 28),    "belly": (35, 35, 38),    "paw": (245, 245, 245), "ear": (25, 25, 28),  "eye": (120, 180, 80),  "nose": (255, 150, 150)},
+    "black":   {"body": (25, 25, 28),    "belly": (45, 45, 50),    "paw": (245, 245, 245), "ear": (25, 25, 28),  "eye": (120, 180, 80),  "nose": (255, 150, 150)},
     "siamese": {"body": (235, 230, 220), "belly": (240, 235, 225), "paw": (60, 50, 45),   "ear": (60, 50, 45),  "eye": (100, 180, 230), "nose": (255, 150, 150)},
     "orange":  {"body": (245, 165, 50),  "belly": (255, 200, 120), "paw": (255, 220, 160),"ear": (220, 140, 40),"eye": (120, 180, 80),  "nose": (255, 150, 150)},
     "dog":     {"body": (180, 140, 90),  "belly": (220, 190, 150), "paw": (230, 200, 160),"ear": (140, 100, 60),"eye": (100, 80, 50),    "nose": (100, 80, 60)},
@@ -27,10 +27,10 @@ SCALE_TAGS = {"s100": 1.0, "s125": 1.25, "s150": 1.5, "s175": 1.75, "s200": 2.0,
 POSES = ["idle", "walk1", "walk2", "sit"]
 
 
-def draw_anime_cat(breed_key, pose, direction, size_px):
-    """画一只动漫风格的猫（侧面），模仿视频里的造型"""
+def draw_q_cat(breed_key, pose, direction, size_px):
+    """Q版侧面猫：头占55%，圆滚滚身体，超大眼睛"""
     c = BREEDS[breed_key]
-    W = int(size_px * 1.3)
+    W = int(size_px * 1.4)
     H = size_px
     img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
@@ -39,92 +39,95 @@ def draw_anime_cat(breed_key, pose, direction, size_px):
     belly = c["belly"]
     paw = c["paw"]
     ear = c["ear"]
-    eye = c["eye"]
+    eye_color = c["eye"]
     nose = c["nose"]
-    dark = (20, 20, 20)
+    dark = (25, 25, 30)
 
     cx = W // 2
+    bottom = H - 2
 
-    # ===== 尾巴（长，向上卷曲） =====
-    tail_base_x = cx + int(size_px * 0.25)
-    tail_base_y = H - int(size_px * 0.35)
-    tail_tip_y = tail_base_y - int(size_px * 0.35)
-    d.ellipse([tail_base_x - 4, tail_base_y - 4, tail_base_x + 4, tail_base_y + 4], fill=body)
-    d.line([(tail_base_x, tail_base_y), (tail_base_x + 8, tail_base_y - 10),
-            (tail_base_x + 6, tail_tip_y), (tail_base_x - 2, tail_tip_y - 4)], fill=body, width=max(3, size_px // 25))
-    # 尾巴尖白色
-    d.ellipse([tail_base_x - 6, tail_tip_y - 8, tail_base_x + 2, tail_tip_y], fill=paw)
+    # ===== Q版比例：头大身小 =====
+    head_r = int(size_px * 0.28)  # 头很大
+    head_cx = cx - int(size_px * 0.08)
+    head_cy = int(size_px * 0.32)
 
-    # ===== 身体（圆润椭圆） =====
-    body_w = int(size_px * 0.42)
-    body_h = int(size_px * 0.38)
-    body_cy = H - int(size_px * 0.15)
-    body_top = body_cy - body_h // 2
-    body_bottom = body_cy + body_h // 2
-    d.ellipse([cx - body_w // 2, body_top, cx + body_w // 2, body_bottom], fill=body)
+    body_r = int(size_px * 0.22)  # 身体是个圆滚滚的球
+    body_cx = cx + int(size_px * 0.02)
+    body_cy = head_cy + head_r + body_r - int(size_px * 0.08)
 
-    # 白肚皮
-    d.ellipse([cx - body_w // 4, body_top + body_h // 4, cx + body_w // 4, body_bottom], fill=belly)
+    # ===== 尾巴（短而圆，向上翘） =====
+    tail_x = body_cx + body_r - 4
+    tail_y = body_cy - body_r // 2
+    d.ellipse([tail_x - 5, tail_y - 5, tail_x + 5, tail_y + 5], fill=body)
+    d.arc([tail_x - 12, tail_y - 25, tail_x + 12, tail_y + 5], start=200, end=340, fill=body, width=max(3, size_px // 20))
+    # 尾巴尖
+    d.ellipse([tail_x + 6, tail_y - 28, tail_x + 14, tail_y - 18], fill=paw)
 
-    # ===== 腿（白色爪子） =====
-    leg_y = body_bottom - 2
+    # ===== 腿（短胖，白色爪子） =====
+    leg_h = max(5, int(size_px * 0.08))
+    leg_w = max(6, int(size_px * 0.1))
+    leg_y = body_cy + body_r - 2
     if pose == "walk1":
-        d.ellipse([cx - 16, leg_y, cx - 8, leg_y + 10], fill=body)
-        d.ellipse([cx + 4, leg_y - 5, cx + 12, leg_y + 5], fill=body)
-        d.ellipse([cx - 16, leg_y + 4, cx - 8, leg_y + 10], fill=paw)
-        d.ellipse([cx + 4, leg_y - 1, cx + 12, leg_y + 5], fill=paw)
+        d.ellipse([body_cx - body_r // 2, leg_y, body_cx - body_r // 2 + leg_w, leg_y + leg_h], fill=body)
+        d.ellipse([body_cx + body_r // 2 - leg_w, leg_y - 3, body_cx + body_r // 2, leg_y + leg_h - 3], fill=body)
+        d.ellipse([body_cx - body_r // 2, leg_y + leg_h - 4, body_cx - body_r // 2 + leg_w, leg_y + leg_h], fill=paw)
+        d.ellipse([body_cx + body_r // 2 - leg_w, leg_y + leg_h - 7, body_cx + body_r // 2, leg_y + leg_h - 1], fill=paw)
     elif pose == "walk2":
-        d.ellipse([cx - 16, leg_y - 5, cx - 8, leg_y + 5], fill=body)
-        d.ellipse([cx + 4, leg_y, cx + 12, leg_y + 10], fill=body)
-        d.ellipse([cx - 16, leg_y - 1, cx - 8, leg_y + 5], fill=paw)
-        d.ellipse([cx + 4, leg_y + 4, cx + 12, leg_y + 10], fill=paw)
+        d.ellipse([body_cx - body_r // 2, leg_y - 3, body_cx - body_r // 2 + leg_w, leg_y + leg_h - 3], fill=body)
+        d.ellipse([body_cx + body_r // 2 - leg_w, leg_y, body_cx + body_r // 2, leg_y + leg_h], fill=body)
+        d.ellipse([body_cx - body_r // 2, leg_y + leg_h - 7, body_cx - body_r // 2 + leg_w, leg_y + leg_h - 1], fill=paw)
+        d.ellipse([body_cx + body_r // 2 - leg_w, leg_y + leg_h - 4, body_cx + body_r // 2, leg_y + leg_h], fill=paw)
     else:
-        d.ellipse([cx - 16, leg_y, cx - 7, leg_y + 10], fill=body)
-        d.ellipse([cx + 7, leg_y, cx + 16, leg_y + 10], fill=body)
-        d.ellipse([cx - 16, leg_y + 4, cx - 7, leg_y + 10], fill=paw)
-        d.ellipse([cx + 7, leg_y + 4, cx + 16, leg_y + 10], fill=paw)
+        d.ellipse([body_cx - body_r // 2, leg_y, body_cx - body_r // 2 + leg_w, leg_y + leg_h], fill=body)
+        d.ellipse([body_cx + body_r // 2 - leg_w, leg_y, body_cx + body_r // 2, leg_y + leg_h], fill=body)
+        d.ellipse([body_cx - body_r // 2, leg_y + leg_h - 4, body_cx - body_r // 2 + leg_w, leg_y + leg_h], fill=paw)
+        d.ellipse([body_cx + body_r // 2 - leg_w, leg_y + leg_h - 4, body_cx + body_r // 2, leg_y + leg_h], fill=paw)
 
-    # ===== 头 =====
-    head_r = int(size_px * 0.2)
-    head_cx = cx - int(size_px * 0.15)
-    head_cy = body_top - head_r // 3
+    # ===== 圆滚滚身体 =====
+    d.ellipse([body_cx - body_r, body_cy - body_r, body_cx + body_r, body_cy + body_r], fill=body)
+    # 白肚皮
+    d.ellipse([body_cx - body_r // 2, body_cy - body_r // 4, body_cx + body_r // 2, body_cy + body_r - 2], fill=belly)
+
+    # ===== 大头 =====
     d.ellipse([head_cx - head_r, head_cy - head_r, head_cx + head_r, head_cy + head_r], fill=body)
+    # 白色口鼻区（更圆更大）
+    d.ellipse([head_cx - head_r + 4, head_cy + 4, head_cx + head_r - 6, head_cy + head_r - 2], fill=belly)
 
-    # 白色口鼻区
-    d.ellipse([head_cx - head_r + 2, head_cy + 2, head_cx + head_r - 4, head_cy + head_r - 2], fill=belly)
+    # ===== 三角耳（更尖更Q） =====
+    ear_h = int(head_r * 0.7)
+    ear_w = int(head_r * 0.4)
+    d.polygon([(head_cx - head_r + 3, head_cy - head_r + 5),
+               (head_cx - head_r - 4, head_cy - head_r - ear_h + 6),
+               (head_cx - head_r + ear_w + 3, head_cy - head_r + 5)], fill=ear)
+    d.polygon([(head_cx + head_r - 3, head_cy - head_r + 5),
+               (head_cx + head_r + 4, head_cy - head_r - ear_h + 6),
+               (head_cx + head_r - ear_w - 3, head_cy - head_r + 5)], fill=ear)
 
-    # ===== 尖三角耳 =====
-    ear_h = int(head_r * 0.9)
-    ear_w = int(head_r * 0.5)
-    d.polygon([(head_cx - head_r + 2, head_cy - head_r + 2),
-               (head_cx - head_r - 3, head_cy - head_r - ear_h + 4),
-               (head_cx - head_r + ear_w + 2, head_cy - head_r + 2)], fill=ear)
-    d.polygon([(head_cx + head_r - 2, head_cy - head_r + 2),
-               (head_cx + head_r + 3, head_cy - head_r - ear_h + 4),
-               (head_cx + head_r - ear_w - 2, head_cy - head_r + 2)], fill=ear)
-
-    # ===== 大圆动漫眼 =====
-    eye_r = max(3, int(head_r * 0.32))
+    # ===== 超大圆动漫眼 =====
+    eye_r = max(4, int(head_r * 0.4))
     eye_y = head_cy - 2
-    eye_dx = int(head_r * 0.45)
+    eye_dx = int(head_r * 0.5)
     # 眼白
     d.ellipse([head_cx - eye_dx - eye_r, eye_y - eye_r, head_cx - eye_dx + eye_r, eye_y + eye_r], fill=(255, 255, 255))
     d.ellipse([head_cx + eye_dx - eye_r, eye_y - eye_r, head_cx + eye_dx + eye_r, eye_y + eye_r], fill=(255, 255, 255))
-    # 虹膜
-    iris_r = max(2, int(eye_r * 0.7))
-    d.ellipse([head_cx - eye_dx - iris_r, eye_y - iris_r, head_cx - eye_dx + iris_r, eye_y + iris_r], fill=eye)
-    d.ellipse([head_cx + eye_dx - iris_r, eye_y - iris_r, head_cx + eye_dx + iris_r, eye_y + iris_r], fill=eye)
-    # 瞳孔
-    pupil_r = max(1, int(iris_r * 0.55))
+    # 虹膜（占满眼白）
+    iris_r = max(3, int(eye_r * 0.85))
+    d.ellipse([head_cx - eye_dx - iris_r, eye_y - iris_r, head_cx - eye_dx + iris_r, eye_y + iris_r], fill=eye_color)
+    d.ellipse([head_cx + eye_dx - iris_r, eye_y - iris_r, head_cx + eye_dx + iris_r, eye_y + iris_r], fill=eye_color)
+    # 瞳孔（大黑圆）
+    pupil_r = max(2, int(iris_r * 0.65))
     d.ellipse([head_cx - eye_dx - pupil_r, eye_y - pupil_r, head_cx - eye_dx + pupil_r, eye_y + pupil_r], fill=dark)
     d.ellipse([head_cx + eye_dx - pupil_r, eye_y - pupil_r, head_cx + eye_dx + pupil_r, eye_y + pupil_r], fill=dark)
-    # 高光
-    hl_r = max(1, int(pupil_r * 0.35))
-    d.ellipse([head_cx - eye_dx - pupil_r // 2, eye_y - pupil_r - hl_r, head_cx - eye_dx - pupil_r // 2 + hl_r * 2, eye_y - pupil_r + hl_r], fill=(255, 255, 255))
-    d.ellipse([head_cx + eye_dx - pupil_r // 2, eye_y - pupil_r - hl_r, head_cx + eye_dx - pupil_r // 2 + hl_r * 2, eye_y - pupil_r + hl_r], fill=(255, 255, 255))
+    # 高光（大小两个白点，Q版灵魂）
+    hl1_r = max(2, int(pupil_r * 0.4))
+    d.ellipse([head_cx - eye_dx - pupil_r // 2 - 1, eye_y - pupil_r - hl1_r + 2, head_cx - eye_dx - pupil_r // 2 + hl1_r + 1, eye_y - pupil_r + hl1_r], fill=(255, 255, 255))
+    d.ellipse([head_cx + eye_dx - pupil_r // 2 - 1, eye_y - pupil_r - hl1_r + 2, head_cx + eye_dx - pupil_r // 2 + hl1_r + 1, eye_y - pupil_r + hl1_r], fill=(255, 255, 255))
+    hl2_r = max(1, int(hl1_r * 0.5))
+    d.ellipse([head_cx - eye_dx + pupil_r // 3, eye_y + pupil_r // 3, head_cx - eye_dx + pupil_r // 3 + hl2_r * 2, eye_y + pupil_r // 3 + hl2_r], fill=(255, 255, 255))
+    d.ellipse([head_cx + eye_dx + pupil_r // 3, eye_y + pupil_r // 3, head_cx + eye_dx + pupil_r // 3 + hl2_r * 2, eye_y + pupil_r // 3 + hl2_r], fill=(255, 255, 255))
 
     # ===== 小鼻子 =====
-    d.ellipse([head_cx - 2, head_cy + 5, head_cx + 2, head_cy + 8], fill=nose)
+    d.ellipse([head_cx - 2, head_cy + 6, head_cx + 2, head_cy + 9], fill=nose)
 
     # 朝左翻转
     if direction == "left":
@@ -133,86 +136,85 @@ def draw_anime_cat(breed_key, pose, direction, size_px):
     return img
 
 
-def draw_typing_cat(breed_key, paw_state, size_px):
-    """正面蹲在键盘后面，模仿视频里的正面造型"""
+def draw_q_typing(breed_key, paw_state, size_px):
+    """Q版正面蹲坐：大头小身，白色前爪"""
     c = BREEDS[breed_key]
     body = c["body"]
     belly = c["belly"]
     paw = c["paw"]
     ear = c["ear"]
-    eye = c["eye"]
+    eye_color = c["eye"]
     nose = c["nose"]
-    dark = (20, 20, 20)
+    dark = (25, 25, 30)
 
-    W = int(size_px * 1.3)
+    W = int(size_px * 1.4)
     H = size_px
     img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
 
     cx = W // 2
 
-    # ===== 身体 =====
-    body_w = int(size_px * 0.45)
-    body_h = int(size_px * 0.42)
-    body_cy = H - int(size_px * 0.12)
-    body_top = body_cy - body_h // 2
-    body_bottom = body_cy + body_h // 2
-    d.ellipse([cx - body_w // 2, body_top, cx + body_w // 2, body_bottom], fill=body)
-    d.ellipse([cx - body_w // 4, body_top + body_h // 4, cx + body_w // 4, body_bottom], fill=belly)
+    # ===== Q版大头 =====
+    head_r = int(size_px * 0.3)
+    head_cy = int(size_px * 0.3)
 
-    # ===== 头 =====
-    head_r = int(size_px * 0.2)
-    head_cy = body_top - head_r // 3
+    # ===== 圆身体 =====
+    body_r = int(size_px * 0.24)
+    body_cy = head_cy + head_r + body_r - int(size_px * 0.1)
+
+    # 圆身体
+    d.ellipse([cx - body_r, body_cy - body_r, cx + body_r, body_cy + body_r], fill=body)
+    d.ellipse([cx - body_r // 2, body_cy - body_r // 4, cx + body_r // 2, body_cy + body_r - 2], fill=belly)
+
+    # 大头
     d.ellipse([cx - head_r, head_cy - head_r, cx + head_r, head_cy + head_r], fill=body)
+    d.ellipse([cx - head_r + 4, head_cy + 4, cx + head_r - 4, head_cy + head_r - 2], fill=belly)
 
-    # 白色口鼻区
-    d.ellipse([cx - head_r + 2, head_cy + 2, cx + head_r - 2, head_cy + head_r - 2], fill=belly)
+    # 三角耳
+    ear_h = int(head_r * 0.7)
+    ear_w = int(head_r * 0.4)
+    d.polygon([(cx - head_r + 3, head_cy - head_r + 5),
+               (cx - head_r - 4, head_cy - head_r - ear_h + 6),
+               (cx - head_r + ear_w + 3, head_cy - head_r + 5)], fill=ear)
+    d.polygon([(cx + head_r - 3, head_cy - head_r + 5),
+               (cx + head_r + 4, head_cy - head_r - ear_h + 6),
+               (cx + head_r - ear_w - 3, head_cy - head_r + 5)], fill=ear)
 
-    # ===== 尖三角耳（正面两只） =====
-    ear_h = int(head_r * 0.9)
-    ear_w = int(head_r * 0.45)
-    d.polygon([(cx - head_r + 2, head_cy - head_r + 2),
-               (cx - head_r - 3, head_cy - head_r - ear_h + 4),
-               (cx - head_r + ear_w + 2, head_cy - head_r + 2)], fill=ear)
-    d.polygon([(cx + head_r - 2, head_cy - head_r + 2),
-               (cx + head_r + 3, head_cy - head_r - ear_h + 4),
-               (cx + head_r - ear_w - 2, head_cy - head_r + 2)], fill=ear)
-
-    # ===== 大圆动漫眼 =====
-    eye_r = max(3, int(head_r * 0.32))
+    # 超大圆眼
+    eye_r = max(4, int(head_r * 0.4))
     eye_y = head_cy - 2
-    eye_dx = int(head_r * 0.45)
+    eye_dx = int(head_r * 0.5)
     d.ellipse([cx - eye_dx - eye_r, eye_y - eye_r, cx - eye_dx + eye_r, eye_y + eye_r], fill=(255, 255, 255))
     d.ellipse([cx + eye_dx - eye_r, eye_y - eye_r, cx + eye_dx + eye_r, eye_y + eye_r], fill=(255, 255, 255))
-    iris_r = max(2, int(eye_r * 0.7))
-    d.ellipse([cx - eye_dx - iris_r, eye_y - iris_r, cx - eye_dx + iris_r, eye_y + iris_r], fill=eye)
-    d.ellipse([cx + eye_dx - iris_r, eye_y - iris_r, cx + eye_dx + iris_r, eye_y + iris_r], fill=eye)
-    pupil_r = max(1, int(iris_r * 0.55))
+    iris_r = max(3, int(eye_r * 0.85))
+    d.ellipse([cx - eye_dx - iris_r, eye_y - iris_r, cx - eye_dx + iris_r, eye_y + iris_r], fill=eye_color)
+    d.ellipse([cx + eye_dx - iris_r, eye_y - iris_r, cx + eye_dx + iris_r, eye_y + iris_r], fill=eye_color)
+    pupil_r = max(2, int(iris_r * 0.65))
     d.ellipse([cx - eye_dx - pupil_r, eye_y - pupil_r, cx - eye_dx + pupil_r, eye_y + pupil_r], fill=dark)
     d.ellipse([cx + eye_dx - pupil_r, eye_y - pupil_r, cx + eye_dx + pupil_r, eye_y + pupil_r], fill=dark)
-    hl_r = max(1, int(pupil_r * 0.35))
-    d.ellipse([cx - eye_dx - pupil_r // 2, eye_y - pupil_r - hl_r, cx - eye_dx - pupil_r // 2 + hl_r * 2, eye_y - pupil_r + hl_r], fill=(255, 255, 255))
-    d.ellipse([cx + eye_dx - pupil_r // 2, eye_y - pupil_r - hl_r, cx + eye_dx - pupil_r // 2 + hl_r * 2, eye_y - pupil_r + hl_r], fill=(255, 255, 255))
+    hl1_r = max(2, int(pupil_r * 0.4))
+    d.ellipse([cx - eye_dx - pupil_r // 2 - 1, eye_y - pupil_r - hl1_r + 2, cx - eye_dx - pupil_r // 2 + hl1_r + 1, eye_y - pupil_r + hl1_r], fill=(255, 255, 255))
+    d.ellipse([cx + eye_dx - pupil_r // 2 - 1, eye_y - pupil_r - hl1_r + 2, cx + eye_dx - pupil_r // 2 + hl1_r + 1, eye_y - pupil_r + hl1_r], fill=(255, 255, 255))
+    hl2_r = max(1, int(hl1_r * 0.5))
+    d.ellipse([cx - eye_dx + pupil_r // 3, eye_y + pupil_r // 3, cx - eye_dx + pupil_r // 3 + hl2_r * 2, eye_y + pupil_r // 3 + hl2_r], fill=(255, 255, 255))
+    d.ellipse([cx + eye_dx + pupil_r // 3, eye_y + pupil_r // 3, cx + eye_dx + pupil_r // 3 + hl2_r * 2, eye_y + pupil_r // 3 + hl2_r], fill=(255, 255, 255))
 
-    # ===== 鼻子 =====
-    d.ellipse([cx - 2, head_cy + 5, cx + 2, head_cy + 8], fill=nose)
+    # 小鼻子
+    d.ellipse([cx - 2, head_cy + 6, cx + 2, head_cy + 9], fill=nose)
 
-    # ===== 前爪（白色，根据 paw_state 抬起） =====
-    paw_y = body_bottom - 4
-    paw_dx = body_w // 3
-    paw_r = max(4, size_px // 18)
-    lift = max(8, size_px // 10) if paw_state in (1, 3) else 0
-    lift_r = max(8, size_px // 10) if paw_state in (2, 3) else 0
-    # 左爪
+    # 白色前爪
+    paw_y = body_cy + body_r - 4
+    paw_dx = body_r // 2
+    paw_r = max(5, size_px // 16)
+    lift = max(10, size_px // 9) if paw_state in (1, 3) else 0
+    lift_r = max(10, size_px // 9) if paw_state in (2, 3) else 0
     d.ellipse([cx - paw_dx - paw_r, paw_y - lift - paw_r, cx - paw_dx + paw_r, paw_y - lift + paw_r], fill=paw)
-    # 右爪
     d.ellipse([cx + paw_dx - paw_r, paw_y - lift_r - paw_r, cx + paw_dx + paw_r, paw_y - lift_r + paw_r], fill=paw)
 
     return img
 
 
 def main():
-    # 清空旧帧
     import shutil
     if os.path.exists(FRAMES):
         shutil.rmtree(FRAMES)
@@ -227,16 +229,16 @@ def main():
                 size_px = int(size_px_base * scale)
                 for pose in POSES:
                     for direction in ("right", "left"):
-                        img = draw_anime_cat(breed_key, pose, direction, size_px)
+                        img = draw_q_cat(breed_key, pose, direction, size_px)
                         path = os.path.join(out_dir, f"cat_{pose}_{direction}_{size_name}_{tag}.png")
                         img.save(path)
                         count += 1
                 for i in range(4):
-                    img = draw_typing_cat(breed_key, i, size_px)
+                    img = draw_q_typing(breed_key, i, size_px)
                     path = os.path.join(out_dir, f"type_{i}_{size_name}_{tag}.png")
                     img.save(path)
                     count += 1
-        print(f"[OK] {breed_key}: {count} 张图")
+        print(f"[Q版] {breed_key}: {count} 张图")
 
 
 if __name__ == "__main__":

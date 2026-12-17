@@ -1,0 +1,18 @@
+# 运行时文件
+error.log
+debug_paw.log
+*.log
+__pycache__/
+*.pyc
+
+# 临时诊断文件
+diagnose.png
+diagnose.py
+
+# 视频抽帧临时目录
+video_frames/
+_frames/
+
+# 系统文件
+Thumbs.db
+.DS_Store

@@ -1,7 +1,7 @@
 {
-  "x": 50,
-  "y": 700,
-  "breed": "cow",
+  "x": 1464,
+  "y": 58,
+  "breed": "ragdoll",
   "size": "medium",
   "locked": false,
   "paused": false,
@@ -12,6 +12,6 @@
   "walk": false,
   "top": true,
   "opacity": 1.0,
-  "autostart": false,
+  "autostart": true,
   "layout": 2
 }
